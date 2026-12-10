@@ -190,7 +190,7 @@ fn check_endpoint(
     // Without a shared FIFO, IN and OUT of one endpoint number have their own
     // FIFO and CSRs, so they can be of different types. Only the ISO bit comes
     // from the single `ep_type` kept per number.
-    #[cfg(not(feature = "_ep-shared-fifo"))]
+    #[cfg(not(musb_shared_fifo))]
     if mixed && used && !used_dir {
         let iso = EndpointType::Isochronous;
         if ep.ep_conf.ep_type != iso && alloc_ep_type != iso {
