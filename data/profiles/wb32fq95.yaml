@@ -2,6 +2,7 @@ name: wb32fq95
 # Westberry WB32FQ95xx. Register layout from USB_TypeDef in the vendor CMSIS
 # header wb32fq95xx.h. IN and OUT endpoints with the same number have separate
 # FIFOs.
+target: thumbv7m-none-eabi
 block: wb32
 lite: true
 base_address: 0x40014000

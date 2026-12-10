@@ -7,29 +7,59 @@ on:
   pull_request:
 
 jobs:
+  prepare:
+    name: Prepare Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.profiles.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build matrix from profiles
+        id: profiles
+        run: |
+          python3 -m venv "$RUNNER_TEMP/profile-matrix"
+          "$RUNNER_TEMP/profile-matrix/bin/python" -m pip install PyYAML==6.0.3
+          "$RUNNER_TEMP/profile-matrix/bin/python" - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          import yaml
+
+          matrix = []
+          for path in sorted(Path("data/profiles").glob("*.yaml")):
+              profile = yaml.safe_load(path.read_text(encoding="utf-8"))
+              name = profile["name"]
+              if name != path.stem:
+                  raise SystemExit(f"{path}: profile name must match the filename")
+              if name == "readconf":
+                  continue
+              fifo_type = profile["fifo"]["type"]
+              if fifo_type not in ("fixed", "dynamic"):
+                  raise SystemExit(f"{path}: unknown FIFO type {fifo_type!r}")
+              matrix.append({
+                  "chip": f"builtin-{name}",
+                  "target": profile.get("target", "thumbv7em-none-eabihf"),
+                  "supports_usb_device": fifo_type == "fixed",
+              })
+
+          if not matrix:
+              raise SystemExit("No build profiles found in data/profiles")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"matrix={json.dumps(matrix)}", file=output)
+          PY
+
   check:
     name: Check Compilation
+    needs: prepare
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - chip: builtin-mspm0g518x
-            target: thumbv6m-none-eabi
-          - chip: builtin-py32f07x
-            target: thumbv6m-none-eabi
-            supports_usb_device: true
-          - chip: builtin-py32f403
-            target: thumbv7em-none-eabihf
-            supports_usb_device: true
-          - chip: builtin-sf32lb52x
-            target: thumbv8m.main-none-eabihf
-            supports_usb_device: true
-          - chip: builtin-std-8bep-2048
-            target: thumbv7em-none-eabihf
-          - chip: builtin-wb32fq95
-            target: thumbv7m-none-eabi
-            supports_usb_device: true
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      CHIP: ${{ matrix.chip }}
+      TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,20 +71,20 @@ jobs:
 
       # Check baseline without drivers
       - name: Check without drivers
-        run: cargo check --features "${{ matrix.chip }}" --target "${{ matrix.target }}"
+        run: cargo check --features "$CHIP" --target "$TARGET"
 
       # Check with embassy-usb-driver implementation
       - name: Check with embassy-usb-driver
-        run: cargo check --features "${{ matrix.chip }},embassy-usb-driver-impl" --target "${{ matrix.target }}"
+        run: cargo check --features "$CHIP,embassy-usb-driver-impl" --target "$TARGET"
 
       # Check with usb-device implementation
       - name: Check with usb-device
         if: matrix.supports_usb_device
-        run: cargo check --features "${{ matrix.chip }},usb-device-impl" --target "${{ matrix.target }}"
+        run: cargo check --features "$CHIP,usb-device-impl" --target "$TARGET"
 
       # Check with defmt (logging) but NOT log feature
       - name: Check with defmt
-        run: cargo check --features "${{ matrix.chip }},embassy-usb-driver-impl,defmt" --target "${{ matrix.target }}"
+        run: cargo check --features "$CHIP,embassy-usb-driver-impl,defmt" --target "$TARGET"
 
   check_musb-readconf:
     name: Check musb-readconf

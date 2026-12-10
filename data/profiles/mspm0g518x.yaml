@@ -1,4 +1,5 @@
 name: mspm0g518x
+target: thumbv6m-none-eabi
 # In fact, `USBFS0` is located at 0x4047F000, but offsets 0x0000 - 0x1FFF belong to the 
 # TI wrapper registers used for managing USB power, reset, PHY, etc. 
 # The MUSB IP core starts at offset 0x2000, which is 0x40481000.

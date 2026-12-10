@@ -42,6 +42,7 @@ Note: `musb lite` is not an official IP name from Mentor Graphics, but rather a 
 
    ```yaml
    name: my-chip
+   target: thumbv6m-none-eabi
    block: py32
    lite: true
    base_address: 0x40005c00
@@ -121,7 +122,9 @@ Run this command from the repository root.
 cargo run --locked --manifest-path musb-gen/Cargo.toml -- src/pac
 ```
 
-The command regenerates `src/pac/profiles.rs` and each profile's `regs.rs` and `info.rs`. It also removes output directories for deleted or renamed profiles when they contain only those two generated files. Review the output and add the new profile's target and supported drivers to the [CI matrix](../.github/workflows/build.yml).
+The command regenerates `src/pac/profiles.rs` and each profile's `regs.rs` and `info.rs`. It also removes output directories for deleted or renamed profiles when they contain only those two generated files.
+
+The [CI workflow](../.github/workflows/build.yml) discovers new profiles in `data/profiles/`. Set `target` in the YAML to select the Rust target for CI. The default is `thumbv7em-none-eabihf`. CI checks the `usb-device` driver for fixed FIFO profiles. The `readconf` profile is covered by the separate `musb-readconf` job.
 
 ## Integrate this crate into a HAL crate
 
