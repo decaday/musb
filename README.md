@@ -32,7 +32,7 @@ Add musb to your `Cargo.toml`:
 musb = { version = "0.3.0", features = ["builtin-std-8bep-2048"] }
 ```
 
-You can use the [std profile](registers/profiles/) by enabling the `builtin-std-xxx` feature. This profile doesn't include a base_address, so it won't generate a `UsbInstance` (explained in [Porting Guide](docs/porting_guide.md)).
+Enable `builtin-std-8bep-2048` to use the standard profile. This profile has no base address, so provide your own `MusbInstance` as described in the [Porting Guide](docs/porting_guide.md).
 
 If your chip is not included, you'll need to create a new profile. Refer to the [Porting Guide](docs/porting_guide.md) for more details.
 
@@ -44,12 +44,7 @@ If your chip is not included, you'll need to create a new profile. Refer to the 
 
 **Note:** Only one of these two implementations can be enabled at a time.
 
-`prebuild`(on by default): Uses pre-generated PAC (Peripheral Access Crate).
-  If you disable this feature, the crate will generate the PAC on the fly during the build process, which requires the `yaml2pac` tool. You can install it via:
-    `cargo install --git https://github.com/embedded-drivers/yaml2pac`
-  If you modify the registers or create a new profile, you can  `update_prebuild.py` to automatically build and update the `src/prebuilds` directory.
-
-`builtin-xxxx` : Uses builtin profile.
+`builtin-xxxx` selects a profile and its checked-in register code. Enable exactly one.
 
 `defmt`, `log`: Enables debug logging.
 

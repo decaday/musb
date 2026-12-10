@@ -7,49 +7,29 @@ on:
   pull_request:
 
 jobs:
-  prepare:
-    name: Prepare Matrix
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.set-matrix.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Parse Profiles
-        id: set-matrix
-        run: |
-          python -c "
-          import os, re, json
-          profiles = []
-          for f in os.listdir('registers/profiles'):
-              if f.endswith('.yaml'):
-                  content = open(os.path.join('registers/profiles', f)).read()
-                  name_match = re.search(r'^name:\s*(.+)$', content, re.MULTILINE)
-                  target_match = re.search(r'^target:\s*(.+)$', content, re.MULTILINE)
-                  fifo_dynamic = bool(re.search(r'^  type:\s*dynamic', content, re.MULTILINE))
-                  if name_match:
-                      name = name_match.group(1).strip()
-                      if name == 'readconf':
-                          continue
-                      # fallback to thumbv7em-none-eabihf if no target specified
-                      target = target_match.group(1).strip() if target_match else 'thumbv7em-none-eabihf'
-                      profiles.append({
-                          'chip': f'builtin-{name}', 
-                          'target': target,
-                          'supports_usb_device': not fifo_dynamic
-                      })
-          print(f'matrix={json.dumps(profiles)}')
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              out.write(f'matrix={json.dumps(profiles)}\n')
-          "
-
   check:
     name: Check Compilation
-    needs: prepare
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+        include:
+          - chip: builtin-mspm0g518x
+            target: thumbv6m-none-eabi
+          - chip: builtin-py32f07x
+            target: thumbv6m-none-eabi
+            supports_usb_device: true
+          - chip: builtin-py32f403
+            target: thumbv7em-none-eabihf
+            supports_usb_device: true
+          - chip: builtin-sf32lb52x
+            target: thumbv8m.main-none-eabihf
+            supports_usb_device: true
+          - chip: builtin-std-8bep-2048
+            target: thumbv7em-none-eabihf
+          - chip: builtin-wb32fq95
+            target: thumbv7m-none-eabi
+            supports_usb_device: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

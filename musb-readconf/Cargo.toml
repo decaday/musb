@@ -14,9 +14,5 @@ license = "Apache-2.0"
 
 
 [dependencies]
-musb = { version = "0.3.0", path = "../", default-features = false, features = ["builtin-readconf"] }
+musb = { version = "0.3.0", path = "../", features = ["builtin-readconf"] }
 defmt = "1"
-
-[features]
-default = ["prebuild"]
-prebuild = ["musb/prebuild"]

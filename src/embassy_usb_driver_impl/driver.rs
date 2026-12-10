@@ -7,14 +7,14 @@ use crate::assert_eq;
 pub struct MusbDriver<'d, T: MusbInstance> {
     phantom: PhantomData<&'d mut T>,
     alloc: [EndpointData; ENDPOINTS.len()],
-    #[cfg(not(feature = "_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     next_fifo_addr_8bytes: u16,
 }
 
 impl<'d, T: MusbInstance> MusbDriver<'d, T> {
     /// Create a new USB driver.
     pub fn new() -> Self {
-        #[cfg(not(feature = "_fixed-fifo-size"))]
+        #[cfg(not(musb_fixed_fifo))]
         let next_fifo_addr_8bytes = 8; // Start after EP0's 64 bytes
         
         let regs = T::regs();
@@ -30,19 +30,19 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
                     ep_type: EndpointType::Bulk,
                     tx_max_packet_size: 0,
                     rx_max_packet_size: 0,
-                    #[cfg(not(feature = "_fixed-fifo-size"))]
+                    #[cfg(not(musb_fixed_fifo))]
                     tx_fifo_size_bits: 0,
-                    #[cfg(not(feature = "_fixed-fifo-size"))]
+                    #[cfg(not(musb_fixed_fifo))]
                     rx_fifo_size_bits: 0,
-                    #[cfg(not(feature = "_fixed-fifo-size"))]
+                    #[cfg(not(musb_fixed_fifo))]
                     tx_fifo_addr_8bytes: 0,
-                    #[cfg(not(feature = "_fixed-fifo-size"))]
+                    #[cfg(not(musb_fixed_fifo))]
                     rx_fifo_addr_8bytes: 0,
                 },
                 used_tx: false,
                 used_rx: false,
             }; ENDPOINTS.len()],
-            #[cfg(not(feature = "_fixed-fifo-size"))]
+            #[cfg(not(musb_fixed_fifo))]
             next_fifo_addr_8bytes,
         }
     }
@@ -68,7 +68,7 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
 
         let index = alloc_endpoint::alloc_endpoint(
             &mut self.alloc,
-            #[cfg(not(feature = "_fixed-fifo-size"))] &mut self.next_fifo_addr_8bytes,
+            #[cfg(not(musb_fixed_fifo))] &mut self.next_fifo_addr_8bytes,
             ep_type,
             ep_addr.map(|addr| addr.index() as u8),
             D::dir(),
@@ -104,13 +104,13 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
             ep_type: EndpointType::Bulk,
             tx_max_packet_size: 0,
             rx_max_packet_size: 0,
-            #[cfg(not(feature = "_fixed-fifo-size"))]
+            #[cfg(not(musb_fixed_fifo))]
             tx_fifo_size_bits: 0,
-            #[cfg(not(feature = "_fixed-fifo-size"))]
+            #[cfg(not(musb_fixed_fifo))]
             rx_fifo_size_bits: 0,
-            #[cfg(not(feature = "_fixed-fifo-size"))]
+            #[cfg(not(musb_fixed_fifo))]
             tx_fifo_addr_8bytes: 0,
-            #[cfg(not(feature = "_fixed-fifo-size"))]
+            #[cfg(not(musb_fixed_fifo))]
             rx_fifo_addr_8bytes: 0,
         }; ENDPOINTS.len()];
 
