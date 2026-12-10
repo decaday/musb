@@ -135,7 +135,7 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
             T::regs().tx_fifo_sz().write(|w| {
                 let size_code = (config.tx_fifo_size_bits - 3) as u8;
                 w.set_sz(size_code);
-                w.set_dpb(true);
+                w.set_dpb(false);
             });
             T::regs().tx_fifo_add().write(|w| w.set_add(config.tx_fifo_addr_8bytes));
         }
@@ -228,7 +228,7 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
             T::regs().rx_fifo_sz().write(|w| {
                 let size_code = (config.rx_fifo_size_bits - 3) as u8;
                 w.set_sz(size_code);
-                w.set_dpb(true);
+                w.set_dpb(false);
             });
             T::regs().rx_fifo_add().write(|w| w.set_add(config.rx_fifo_addr_8bytes));
         }
