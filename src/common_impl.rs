@@ -2,7 +2,7 @@ use embassy_usb_driver::EndpointType;
 
 use crate::alloc_endpoint::EndpointConfig;
 use crate::regs::regs::{Intrrxe, Intrtxe};
-#[cfg(feature = "_ep-shared-fifo")]
+#[cfg(musb_shared_fifo)]
 use crate::regs::vals::EndpointDirection;
 use crate::{trace, warn, MusbInstance};
 use crate::info::ENDPOINTS;
@@ -88,7 +88,7 @@ pub fn ep_tx_is_stalled<T: MusbInstance>(index: u8) -> bool {
 }
 
 pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
-    #[cfg(not(feature="_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     trace!(
         "musb/ep_enable: Enabling TX endpoint {}: max_packet_size={}, fifo_size_bits={}, fifo_addr_8bytes={}, ep_type={:?}",
         index,
@@ -97,7 +97,7 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         config.tx_fifo_addr_8bytes,
         config.ep_type
     );
-    #[cfg(feature = "_fixed-fifo-size")]
+    #[cfg(musb_fixed_fifo)]
     trace!(
         "musb/ep_enable: Enabling TX endpoint {}: max_packet_size={}, ep_type={:?}",
         index,
@@ -112,7 +112,7 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
              w.set_serviced_rx_pkt_rdy(true);
              w.set_serviced_setup_end(true);
         });
-        #[cfg(not(feature = "_lite"))]
+        #[cfg(not(musb_lite))]
         T::regs().csr0h().modify(|w| {
             w.set_flush_fifo(true);
         });
@@ -130,7 +130,7 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
 
     if index != 0 {
         // This logic is only compiled when we are NOT using fixed FIFOs.
-        #[cfg(not(feature = "_fixed-fifo-size"))]
+        #[cfg(not(musb_fixed_fifo))]
         {
             T::regs().tx_fifo_sz().write(|w| {
                 let size_code = (config.tx_fifo_size_bits - 3) as u8;
@@ -141,7 +141,7 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         }
 
         cfg_if::cfg_if! {
-            if #[cfg(feature = "_lite")] {
+            if #[cfg(musb_lite)] {
                 if config.tx_max_packet_size % 8 != 0 {
                     warn!("TX max packet size must be a multiple of 8 for lite musb IP, using {} instead",
                         ((config.tx_max_packet_size + 7) / 8) * 8
@@ -170,7 +170,7 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
             });
         }
 
-        #[cfg(feature = "_ep-shared-fifo")]
+        #[cfg(musb_shared_fifo)]
         T::regs()
             .txcsrh()
             .write(|w| w.set_mode(EndpointDirection::Tx));
@@ -183,7 +183,7 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
 }
 
 pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
-    #[cfg(not(feature="_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     trace!(
         "musb/ep_enable: Enabling RX endpoint {}: max_packet_size={}, fifo_size_bits={}, fifo_addr_8bytes={}, ep_type={:?}",
         index,
@@ -192,7 +192,7 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         config.rx_fifo_addr_8bytes,
         config.ep_type
     );
-    #[cfg(feature = "_fixed-fifo-size")]
+    #[cfg(musb_fixed_fifo)]
     trace!(
         "musb/ep_enable: Enabling RX endpoint {}: max_packet_size={}, ep_type={:?}",
         index,
@@ -210,7 +210,7 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
              w.set_serviced_rx_pkt_rdy(true);
              w.set_serviced_setup_end(true);
         });
-        #[cfg(not(feature = "_lite"))]
+        #[cfg(not(musb_lite))]
         T::regs().csr0h().modify(|w| {
             w.set_flush_fifo(true);
         });
@@ -223,7 +223,7 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         //     w.set_auto_clear(true);
         // });
 
-        #[cfg(not(feature = "_fixed-fifo-size"))]
+        #[cfg(not(musb_fixed_fifo))]
         {
             T::regs().rx_fifo_sz().write(|w| {
                 let size_code = (config.rx_fifo_size_bits - 3) as u8;
@@ -234,7 +234,7 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         }
     
         cfg_if::cfg_if! {
-            if #[cfg(feature = "_lite")] {
+            if #[cfg(musb_lite)] {
                 if config.rx_max_packet_size % 8 != 0 {
                     warn!("RX max packet size must be a multiple of 8 for lite musb IP, using {} instead",
                         ((config.rx_max_packet_size + 7) / 8) * 8
@@ -255,7 +255,7 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
             w.set_clr_data_tog(true);
         });
 
-        #[cfg(feature = "_ep-shared-fifo")]
+        #[cfg(musb_shared_fifo)]
         T::regs()
             .txcsrh()
             .write(|w| w.set_mode(EndpointDirection::Rx));
@@ -292,7 +292,7 @@ pub fn check_overrun<T: MusbInstance>() {
     }
 }
 
-#[cfg(not(feature = "_lite"))]
+#[cfg(not(musb_lite))]
 pub fn endpoint_set_rx_dualpacket_enabled<T: MusbInstance>(index: u8, enabled: bool) {
     let regs = T::regs();
     if index == 0 {
@@ -304,7 +304,7 @@ pub fn endpoint_set_rx_dualpacket_enabled<T: MusbInstance>(index: u8, enabled: b
     }
 }
 
-#[cfg(not(feature = "_lite"))]
+#[cfg(not(musb_lite))]
 pub fn endpoint_set_tx_dualpacket_enabled<T: MusbInstance>(index: u8, enabled: bool) {
     let regs = T::regs();
     if index == 0 {
@@ -316,7 +316,7 @@ pub fn endpoint_set_tx_dualpacket_enabled<T: MusbInstance>(index: u8, enabled: b
     }
 }
 
-#[cfg(not(feature = "_lite"))]
+#[cfg(not(musb_lite))]
 pub fn endpoints_set_rx_dualpacket_enabled<T: MusbInstance>(index_bits: u16) {
     use crate::regs::regs::Dpktbufdis;
     let regs = T::regs();
@@ -324,7 +324,7 @@ pub fn endpoints_set_rx_dualpacket_enabled<T: MusbInstance>(index_bits: u16) {
     regs.rx_dpktbufdis().write_value(Dpktbufdis(bits));
 }
 
-#[cfg(not(feature = "_lite"))]
+#[cfg(not(musb_lite))]
 pub fn endpoints_set_tx_dualpacket_enabled<T: MusbInstance>(index_bits: u16) {
     use crate::regs::regs::Dpktbufdis;
     let regs = T::regs();

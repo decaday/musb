@@ -1,7 +1,7 @@
 use embassy_usb_driver::{Direction, EndpointType};
 
 use crate::info::ENDPOINTS;
-#[cfg(not(feature = "_fixed-fifo-size"))]
+#[cfg(not(musb_fixed_fifo))]
 use crate::info::TOTAL_FIFO_SIZE;
 
 #[derive(Debug, Clone, Copy)]
@@ -10,14 +10,14 @@ pub struct EndpointConfig {
     pub tx_max_packet_size: u16,
     pub rx_max_packet_size: u16,
     
-    #[cfg(not(feature = "_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     pub tx_fifo_size_bits: u8,
-    #[cfg(not(feature = "_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     pub rx_fifo_size_bits: u8,
 
-    #[cfg(not(feature = "_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     pub tx_fifo_addr_8bytes: u16,
-    #[cfg(not(feature = "_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     pub rx_fifo_addr_8bytes: u16,
 }
 
@@ -34,13 +34,13 @@ pub enum EndpointAllocError {
     EpDirNotSupported,
     EpUsed,
     MaxPacketSizeBiggerThanEpFifoSize,
-    #[cfg(not(feature = "_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     BufferOverflow,
 }
 
 pub fn alloc_endpoint(
     alloc: &mut [EndpointData; ENDPOINTS.len()],
-    #[cfg(not(feature = "_fixed-fifo-size"))] next_fifo_addr_8bytes: &mut u16,
+    #[cfg(not(musb_fixed_fifo))] next_fifo_addr_8bytes: &mut u16,
     ep_type: EndpointType,
     ep_index: Option<u8>,
     direction: Direction,
@@ -79,7 +79,7 @@ pub fn alloc_endpoint(
     ep.ep_conf.ep_type = ep_type;
     
     // --- Dynamic FIFO Allocation Logic ---
-    #[cfg(not(feature = "_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     if index == 0 {
         assert!(max_packet_size <= 64, "endpoint 0 max packet size must be <= 64");
         match direction {
@@ -123,7 +123,7 @@ pub fn alloc_endpoint(
         }
     }
     
-    #[cfg(feature = "_fixed-fifo-size")]
+    #[cfg(musb_fixed_fifo)]
     {
         // For fixed FIFO, we don't calculate or assign, just record the packet size.
         // The sizes and addresses will be retrieved from `crate::generated`.
@@ -151,7 +151,7 @@ fn check_endpoint(
     let used = ep.used_rx || ep.used_tx;
     let _ = index;
 
-    #[cfg(feature = "_ep-shared-fifo")]
+    #[cfg(musb_shared_fifo)]
     if used && index != 0 { return Err(EndpointAllocError::EpUsed) }
 
     if max_packet_size > ENDPOINTS[index as usize].max_packet_size {

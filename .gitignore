@@ -2,5 +2,6 @@ target/
 tmp/
 
 Cargo.lock
+!musb-gen/Cargo.lock
 .idea
 .vscode

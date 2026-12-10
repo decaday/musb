@@ -16,13 +16,13 @@ pub mod alloc_endpoint;
 #[cfg(not(feature = "builtin-readconf"))]
 pub mod common_impl;
 
+pub mod common;
 pub mod generated;
-pub use generated::common;
 pub use generated::regs;
 
 pub mod info {
     pub use crate::generated::ENDPOINTS;
-    #[cfg(not(feature = "_fixed-fifo-size"))]
+    #[cfg(not(musb_fixed_fifo))]
     pub use crate::generated::TOTAL_FIFO_SIZE;
 
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,7 +37,7 @@ pub mod info {
         pub max_packet_size: u16,
     }
 }
-#[cfg(feature = "_gen-usb-instance")]
+#[cfg(musb_usb_instance)]
 pub use generated::UsbInstance;
 
 pub trait MusbInstance: 'static + Send + Sync {

@@ -30,7 +30,7 @@ use crate::info::ENDPOINTS;
 mod control_state;
 use control_state::{ControlState, ControlStateEnum};
 
-#[cfg(all(not(feature = "_fixed-fifo-size"), feature = "usb-device-impl"))]
+#[cfg(all(not(musb_fixed_fifo), feature = "usb-device-impl"))]
 compile_error!("`usb-device` driver does not currently support dynamic FIFO size.");
 
 pub struct UsbdBus<T: MusbInstance> {
@@ -48,13 +48,13 @@ impl<T: MusbInstance> UsbdBus<T> {
                     ep_type: EndpointType::Bulk,
                     tx_max_packet_size: 0,
                     rx_max_packet_size: 0,
-                    #[cfg(not(feature = "_fixed-fifo-size"))]
+                    #[cfg(not(musb_fixed_fifo))]
                     tx_fifo_size_bits: 0,
-                    #[cfg(not(feature = "_fixed-fifo-size"))]
+                    #[cfg(not(musb_fixed_fifo))]
                     rx_fifo_size_bits: 0,
-                    #[cfg(not(feature = "_fixed-fifo-size"))]
+                    #[cfg(not(musb_fixed_fifo))]
                     tx_fifo_addr_8bytes: 0,
-                    #[cfg(not(feature = "_fixed-fifo-size"))]
+                    #[cfg(not(musb_fixed_fifo))]
                     rx_fifo_addr_8bytes: 0,
                 },
                 used_tx: false,
@@ -90,7 +90,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
             .map_err(|e| match e {
                 EndpointAllocError::EndpointOverflow => UsbError::EndpointOverflow,
                 EndpointAllocError::InvalidEndpoint => UsbError::InvalidEndpoint,
-                #[cfg(not(feature = "_fixed-fifo-size"))]
+                #[cfg(not(musb_fixed_fifo))]
                 EndpointAllocError::BufferOverflow => UsbError::EndpointMemoryOverflow,
                 EndpointAllocError::EpDirNotSupported => UsbError::InvalidEndpoint,
                 EndpointAllocError::EpUsed => UsbError::InvalidEndpoint,
