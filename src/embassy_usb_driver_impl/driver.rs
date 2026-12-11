@@ -1,7 +1,6 @@
 use super::*;
 use crate::alloc_endpoint::{self, EndpointConfig, EndpointData};
 use crate::info::ENDPOINTS;
-use crate::assert_eq;
 
 /// MUSB driver.
 pub struct MusbDriver<'d, T: MusbInstance> {
@@ -16,7 +15,7 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
     pub fn new() -> Self {
         #[cfg(not(musb_fixed_fifo))]
         let next_fifo_addr_8bytes = 8; // Start after EP0's 64 bytes
-        
+
         let regs = T::regs();
         regs.index().write(|w| w.set_index(0));
 
@@ -54,114 +53,91 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
         max_packet_size: u16,
         interval_ms: u8,
     ) -> Result<Endpoint<'d, T, D>, driver::EndpointAllocError> {
-        trace!(
-            "musb/alloc_ep: allocating type={:?} mps={:?} interval_ms={}, dir={:?}",
+        let interval = match ep_type {
+            EndpointType::Bulk | EndpointType::Control => EndpointInterval::NONE,
+            _ => EndpointInterval::from_ms(interval_ms),
+        };
+        self.alloc_config(&driver::EndpointConfig::new(
+            ep_addr,
             ep_type,
             max_packet_size,
-            interval_ms,
-            D::dir()
-        );
+            interval,
+        ))
+    }
 
-        if let Some(addr) = ep_addr {
-            assert_eq!(addr.direction(), D::dir(), "Wrong addr.direction");
+    fn alloc_config<D: Dir>(
+        &mut self,
+        config: &driver::EndpointConfig,
+    ) -> Result<Endpoint<'d, T, D>, driver::EndpointAllocError> {
+        if !(1..=1023).contains(&config.max_packet_size)
+            || config.ep_type == EndpointType::Control
+            || config
+                .addr
+                .is_some_and(|addr| addr.index() == 0 || addr.direction() != D::dir())
+        {
+            return Err(driver::EndpointAllocError);
         }
 
         let index = alloc_endpoint::alloc_endpoint(
             &mut self.alloc,
-            #[cfg(not(musb_fixed_fifo))] &mut self.next_fifo_addr_8bytes,
-            ep_type,
-            ep_addr.map(|addr| addr.index() as u8),
+            #[cfg(not(musb_fixed_fifo))]
+            &mut self.next_fifo_addr_8bytes,
+            config.ep_type,
+            config.addr.map(|addr| addr.index() as u8),
             D::dir(),
-            max_packet_size,
+            config.max_packet_size,
         )
         .map_err(|_| driver::EndpointAllocError)?;
 
         Ok(Endpoint {
             _phantom: PhantomData,
-            info: EndpointInfo {
-                addr: EndpointAddress::from_parts(index as usize, D::dir()),
-                ep_type,
-                max_packet_size,
-                interval_ms,
-            },
+            info: EndpointInfo::new(
+                EndpointAddress::from_parts(index as usize, D::dir()),
+                config.ep_type,
+                config.max_packet_size,
+                config.interval,
+            ),
         })
     }
 
-    pub fn start(
-        mut self,
-        control_max_packet_size: u16,
-    ) -> (crate::Bus<'d, T>, crate::ControlPipe<'d, T>) {
-        let ep_out = self
-            .alloc_endpoint(EndpointType::Control, Some(0x00.into()), control_max_packet_size, 0)
-            .unwrap();
-        let ep_in = self
-            .alloc_endpoint(EndpointType::Control, Some(0x80.into()), control_max_packet_size, 0)
-            .unwrap();
-
-        trace!("musb driver: start");
-
-        let mut ep_confs = [EndpointConfig {
-            ep_type: EndpointType::Bulk,
-            tx_max_packet_size: 0,
-            rx_max_packet_size: 0,
-            #[cfg(not(musb_fixed_fifo))]
-            tx_fifo_size_bits: 0,
-            #[cfg(not(musb_fixed_fifo))]
-            rx_fifo_size_bits: 0,
-            #[cfg(not(musb_fixed_fifo))]
-            tx_fifo_addr_8bytes: 0,
-            #[cfg(not(musb_fixed_fifo))]
-            rx_fifo_addr_8bytes: 0,
-        }; ENDPOINTS.len()];
-
-        for i in 0..ENDPOINTS.len() {
-            ep_confs[i] = self.alloc[i].ep_conf;
+    pub fn start(self, control_max_packet_size: u16) -> Bus<'d, T> {
+        core::assert!(matches!(control_max_packet_size, 8 | 16 | 32 | 64));
+        EP_TX_ENABLED.store(0, Ordering::Release);
+        EP_RX_ENABLED.store(0, Ordering::Release);
+        Bus {
+            phantom: self.phantom,
+            ep_confs: self.alloc.map(|endpoint| endpoint.ep_conf),
+            inited: false,
+            enabled: false,
+            control: ControlPipe::new(control_max_packet_size),
         }
-
-        (
-            Bus {
-                phantom: PhantomData,
-                ep_confs,
-                inited: false,
-            },
-            ControlPipe {
-                _phantom: PhantomData,
-                max_packet_size: control_max_packet_size,
-                reset_gen: 0,
-                ep_out,
-                ep_in,
-            },
-        )
     }
 }
 
 impl<'d, T: MusbInstance> driver::Driver<'d> for MusbDriver<'d, T> {
     type EndpointOut = Endpoint<'d, T, Out>;
     type EndpointIn = Endpoint<'d, T, In>;
-    type ControlPipe = ControlPipe<'d, T>;
     type Bus = Bus<'d, T>;
+
+    fn max_speed(&self) -> Speed {
+        Speed::Full
+    }
 
     fn alloc_endpoint_in(
         &mut self,
-        ep_type: EndpointType,
-        ep_addr: Option<driver::EndpointAddress>,
-        max_packet_size: u16,
-        interval_ms: u8,
+        config: &driver::EndpointConfig,
     ) -> Result<Self::EndpointIn, driver::EndpointAllocError> {
-        self.alloc_endpoint(ep_type, ep_addr, max_packet_size, interval_ms)
+        self.alloc_config(config)
     }
 
     fn alloc_endpoint_out(
         &mut self,
-        ep_type: EndpointType,
-        ep_addr: Option<driver::EndpointAddress>,
-        max_packet_size: u16,
-        interval_ms: u8,
+        config: &driver::EndpointConfig,
     ) -> Result<Self::EndpointOut, driver::EndpointAllocError> {
-        self.alloc_endpoint(ep_type, ep_addr, max_packet_size, interval_ms)
+        self.alloc_config(config)
     }
 
-    fn start(self, control_max_packet_size: u16) -> (Self::Bus, Self::ControlPipe) {
+    fn start(self, control_max_packet_size: u16) -> Self::Bus {
         self.start(control_max_packet_size)
     }
 }

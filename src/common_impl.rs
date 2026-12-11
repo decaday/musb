@@ -164,16 +164,11 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
             w.set_clr_data_tog(true);
         });
 
-        if config.ep_type == EndpointType::Isochronous {
-            T::regs().txcsrh().write(|w| {
-                w.set_iso(true);
-            });
-        }
-
-        #[cfg(musb_shared_fifo)]
-        T::regs()
-            .txcsrh()
-            .write(|w| w.set_mode(EndpointDirection::Tx));
+        T::regs().txcsrh().modify(|w| {
+            w.set_iso(config.ep_type == EndpointType::Isochronous);
+            #[cfg(musb_shared_fifo)]
+            w.set_mode(EndpointDirection::Tx);
+        });
 
         if T::regs().txcsrl().read().fifo_not_empty() {
             T::regs().txcsrl().modify(|w| w.set_flush_fifo(true));
