@@ -235,10 +235,13 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
         } else {
             regs.rxcount().read().count() as u16
         };
-        // if read_count as usize > buf.len() {
-        //     panic!("read_count > buf.len()");
-        //     return Err(UsbError::BufferOverflow);
-        // }
+        if index != 0
+            && (read_count as usize > buf.len()
+                || read_count > self.endpoints[index].ep_conf.rx_max_packet_size)
+        {
+            common_impl::discard_rx_packet::<T>(index, read_count as usize);
+            return Err(UsbError::BufferOverflow);
+        }
         buf.into_iter()
             .take(read_count as _)
             .for_each(|b| *b = regs.fifo(index).read().data());
@@ -335,7 +338,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
             return PollResult::Resume;
         }
         if IRQ_SUSPEND.load(Ordering::Acquire) {
-            IRQ_RESET.store(false, Ordering::Release);
+            IRQ_SUSPEND.store(false, Ordering::Release);
             return PollResult::Suspend;
         }
 

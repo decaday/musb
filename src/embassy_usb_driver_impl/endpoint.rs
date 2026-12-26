@@ -59,18 +59,19 @@ impl<'d, T: MusbInstance> driver::EndpointOut for Endpoint<'d, T, Out> {
         .await?;
 
         regs.index().write(|w| w.set_index(index as _));
-        let read_count = regs.rxcount().read().count();
-        if read_count as usize > buf.len() {
+        let read_count = usize::from(regs.rxcount().read().count());
+        if read_count > buf.len() || read_count > usize::from(self.info.max_packet_size) {
+            common_impl::discard_rx_packet::<T>(index, read_count);
             return Err(EndpointError::BufferOverflow);
         }
 
         buf.into_iter()
-            .take(read_count as _)
+            .take(read_count)
             .for_each(|b| *b = regs.fifo(index).read().data());
         regs.rxcsrl().modify(|w| w.set_rx_pkt_rdy(false));
         trace!("musb/ep: read ok, rx_len = {}", read_count);
 
-        Ok(read_count as usize)
+        Ok(read_count)
     }
 }
 

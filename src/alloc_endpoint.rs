@@ -84,8 +84,6 @@ pub fn alloc_endpoint(
         None => return Err(EndpointAllocError::EndpointOverflow),
     };
 
-    ep.ep_conf.ep_type = ep_type;
-    
     // --- Dynamic FIFO Allocation Logic ---
     #[cfg(not(musb_fixed_fifo))]
     if index == 0 {
@@ -105,17 +103,12 @@ pub fn alloc_endpoint(
         }
     }
     else {
-        let fifo_size_bytes = max_packet_size.next_power_of_two().max(8) as u16;
-        let fifo_size_8bytes = fifo_size_bytes / 8;
-        
+        let fifo_size_bytes = max_packet_size.next_power_of_two().max(8);
         let assigned_addr_8bytes = *next_fifo_addr_8bytes;
-        
-        // Advance the FIFO address for this new allocation
-        *next_fifo_addr_8bytes += fifo_size_8bytes;
-
-        if *next_fifo_addr_8bytes * 8 > TOTAL_FIFO_SIZE {
-            return Err(EndpointAllocError::BufferOverflow);
-        }
+        *next_fifo_addr_8bytes = assigned_addr_8bytes
+            .checked_add(fifo_size_bytes / 8)
+            .filter(|&end| end <= TOTAL_FIFO_SIZE / 8)
+            .ok_or(EndpointAllocError::BufferOverflow)?;
 
         match direction {
             Direction::Out => {
@@ -141,6 +134,7 @@ pub fn alloc_endpoint(
         }
     }
 
+    ep.ep_conf.ep_type = ep_type;
     match direction {
         Direction::Out => ep.used_rx = true,
         Direction::In => ep.used_tx = true,
