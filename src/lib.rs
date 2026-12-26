@@ -16,6 +16,7 @@ pub mod alloc_endpoint;
 #[cfg(not(feature = "builtin-readconf"))]
 pub mod common_impl;
 
+#[path = "pac/common.rs"]
 pub mod common;
 pub mod generated;
 pub use generated::regs;
