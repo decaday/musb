@@ -7,7 +7,7 @@ fn main() {
     for cfg in [
         "musb_fixed_fifo",
         "musb_shared_fifo",
-        "musb_lite",
+        "musbfsfc",
         "musb_usb_instance",
     ] {
         println!("cargo:rustc-check-cfg=cfg({cfg})");

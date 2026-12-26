@@ -112,7 +112,7 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
              w.set_serviced_rx_pkt_rdy(true);
              w.set_serviced_setup_end(true);
         });
-        #[cfg(not(musb_lite))]
+        #[cfg(not(musbfsfc))]
         T::regs().csr0h().modify(|w| {
             w.set_flush_fifo(true);
         });
@@ -141,19 +141,19 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         }
 
         cfg_if::cfg_if! {
-            if #[cfg(musb_lite)] {
+            if #[cfg(musbfsfc)] {
                 if config.tx_max_packet_size % 8 != 0 {
-                    warn!("TX max packet size must be a multiple of 8 for lite musb IP, using {} instead",
+                    warn!("MUSBFSFC TX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
                         ((config.tx_max_packet_size + 7) / 8) * 8
                     );
                 }
 
-                // Lite version uses 8-byte unit
+                // MUSBFSFC encodes MAXP in units of 8 bytes.
                 T::regs()
                     .txmaxp()
                     .write(|w| w.set_maxp(((config.tx_max_packet_size + 7) / 8) as _));
             } else {
-                // Full version uses full packet size
+                // The std layout encodes MAXP in bytes.
                 T::regs()
                     .txmaxp()
                     .write(|w| w.set_maxp(config.tx_max_packet_size));
@@ -210,7 +210,7 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
              w.set_serviced_rx_pkt_rdy(true);
              w.set_serviced_setup_end(true);
         });
-        #[cfg(not(musb_lite))]
+        #[cfg(not(musbfsfc))]
         T::regs().csr0h().modify(|w| {
             w.set_flush_fifo(true);
         });
@@ -234,13 +234,13 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         }
     
         cfg_if::cfg_if! {
-            if #[cfg(musb_lite)] {
+            if #[cfg(musbfsfc)] {
                 if config.rx_max_packet_size % 8 != 0 {
-                    warn!("RX max packet size must be a multiple of 8 for lite musb IP, using {} instead",
+                    warn!("MUSBFSFC RX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
                         ((config.rx_max_packet_size + 7) / 8) * 8
                     );
                 }
-                // Lite version uses 8-byte unit
+                // MUSBFSFC encodes MAXP in units of 8 bytes.
                 T::regs()
                     .rxmaxp()
                     .write(|w| w.set_maxp(((config.rx_max_packet_size + 7) / 8) as _));
@@ -292,7 +292,7 @@ pub fn check_overrun<T: MusbInstance>() {
     }
 }
 
-#[cfg(not(musb_lite))]
+#[cfg(not(musbfsfc))]
 pub fn endpoint_set_rx_dualpacket_enabled<T: MusbInstance>(index: u8, enabled: bool) {
     let regs = T::regs();
     if index == 0 {
@@ -304,7 +304,7 @@ pub fn endpoint_set_rx_dualpacket_enabled<T: MusbInstance>(index: u8, enabled: b
     }
 }
 
-#[cfg(not(musb_lite))]
+#[cfg(not(musbfsfc))]
 pub fn endpoint_set_tx_dualpacket_enabled<T: MusbInstance>(index: u8, enabled: bool) {
     let regs = T::regs();
     if index == 0 {
@@ -316,7 +316,7 @@ pub fn endpoint_set_tx_dualpacket_enabled<T: MusbInstance>(index: u8, enabled: b
     }
 }
 
-#[cfg(not(musb_lite))]
+#[cfg(not(musbfsfc))]
 pub fn endpoints_set_rx_dualpacket_enabled<T: MusbInstance>(index_bits: u16) {
     use crate::regs::regs::Dpktbufdis;
     let regs = T::regs();
@@ -324,7 +324,7 @@ pub fn endpoints_set_rx_dualpacket_enabled<T: MusbInstance>(index_bits: u16) {
     regs.rx_dpktbufdis().write_value(Dpktbufdis(bits));
 }
 
-#[cfg(not(musb_lite))]
+#[cfg(not(musbfsfc))]
 pub fn endpoints_set_tx_dualpacket_enabled<T: MusbInstance>(index_bits: u16) {
     use crate::regs::regs::Dpktbufdis;
     let regs = T::regs();

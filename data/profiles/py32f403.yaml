@@ -2,7 +2,7 @@ name: py32f403
 # Used for CI compilation verification
 target: thumbv7em-none-eabihf
 block: py32
-lite: true
+musbfsfc: true
 base_address: 0x40005c00
 fifo:
   type: fixed

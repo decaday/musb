@@ -16,10 +16,8 @@ This guide explains how to add support for new chips using MUSB.
 | jieli (杰理)             |                                  | musb*          |
 | SPRD                     | sp7862                           | musb*          |
 | MediaTek                 | MT6735                           | musb*          |
-| Puya (普冉)              | py32f071, py32f403               | musb lite      |
-| STC (姚永平)             | stc8, stc32, ai8051u             | musb lite      |
-
-Note: `musb lite` is not an official IP name from Mentor Graphics, but rather a widely used musb register layout variation discovered in practice.
+| Puya (普冉)              | py32f071, py32f403               | MUSBFSFC       |
+| STC (姚永平)             | stc8, stc32, ai8051u             | MUSBFSFC       |
 
 *: Further identification is needed
 
@@ -36,7 +34,21 @@ Note: `musb lite` is not an official IP name from Mentor Graphics, but rather a 
    - An INDEX register exists, requiring setting before endpoint operations. EP0 registers are separate, other endpoints use TXCSRH, TXCSRL, RXCSRH, RXCSRL (or IN_CSR1, IN_CSR2, OUT_CSR1, OUT_CSR2)
    - Compare with [the standard register block](../data/blocks/peri_std.yaml) to confirm register similarity
 
-2. ##### **Create Profile YAML**
+2. ##### **Identify the MUSB IP**
+
+   The MUSB family includes `MUSBMHDRC` (USB 2.0 Multi-Point Dual-Role Controller), `MUSBHSFC` (High/Full-Speed Function Controller) and `MUSBFSFC` (Full-Speed Function Controller).
+
+   Most MUSB variants, including `MUSBMHDRC` and `MUSBHSFC`, share a similar device-mode register layout, though the available features vary by chip. For this driver, the main distinction is whether the chip uses the `MUSBFSFC` register layout.
+
+   `MUSBFSFC` is typically used in full-speed, device-only peripherals. Check the following registers to identify it.
+
+   - `TXMAXP` and `RXMAXP` (`INMAXP` and `OUTMAXP`) use 8-byte units. A 64-byte packet is encoded as `8`.
+   - The DMA mode bit in `RXCSRH` (`OUTCSR2`) is bit 4 instead of bit 3.
+   - `CSR0` is 8 bits wide, and `POWER` has no `SOFTCONN`, `HSENAB` or `HSMODE` bits.
+
+   For `MUSBFSFC`, set `musbfsfc: true` in the YAML below.
+
+3. ##### **Create Profile YAML**
 
    Create `data/profiles/my-chip.yaml` with `name: my-chip`. The name must match the filename stem and the suffix of `builtin-my-chip`. See the [existing profiles](../data/profiles) and the [profile schema](../musb-gen/src/schema.rs).
 
@@ -44,7 +56,7 @@ Note: `musb lite` is not an official IP name from Mentor Graphics, but rather a 
    name: my-chip
    target: thumbv6m-none-eabi
    block: py32
-   lite: true
+   musbfsfc: true
    base_address: 0x40005c00
    fifo:
      type: fixed
@@ -69,7 +81,7 @@ Note: `musb lite` is not an official IP name from Mentor Graphics, but rather a 
 
    This example uses the PY32 register layout. Use the register block, endpoint limits, and base address for your chip. A fixed FIFO profile sets `shared` to indicate whether IN and OUT share a FIFO at the same endpoint number. A dynamic FIFO profile uses `type: dynamic` and `total_size` in bytes. Omit `base_address` when the HAL supplies the address.
 
-3. ##### **Register Definitions**
+4. ##### **Register Definitions**
 
    Each manufacturer's SVD or manual exhibits significant register name variations, despite functional consistency. This crate uses standard MUSB register names.
 
@@ -100,7 +112,7 @@ Note: `musb lite` is not an official IP name from Mentor Graphics, but rather a 
      
      Note: This does not change the offset.
 
-4. ##### **Register Patches**
+5. ##### **Register Patches**
 
    Use `patches` to replace the fieldset of a register already defined in the selected block. In the following example, `item` matches the register name in the block and `path` is relative to `data/fieldsets/`.
 
@@ -114,7 +126,7 @@ Note: `musb lite` is not an official IP name from Mentor Graphics, but rather a 
 
 ## Add a builtin feature and generate the register code
 
-Add `builtin-my-chip = []` to the root `Cargo.toml`. Set `lite: true` in the YAML for a profile that uses the MUSB lite register layout.
+Add `builtin-my-chip = []` to the root `Cargo.toml`.
 
 Run this command from the repository root.
 

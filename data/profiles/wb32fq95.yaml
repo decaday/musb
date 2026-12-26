@@ -4,7 +4,7 @@ name: wb32fq95
 # FIFOs.
 target: thumbv7m-none-eabi
 block: wb32
-lite: true
+musbfsfc: true
 base_address: 0x40014000
 fifo:
   type: fixed

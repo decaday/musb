@@ -6,7 +6,7 @@ pub struct Profile {
     pub name: String,
     pub block: String,
     #[serde(default)]
-    pub lite: bool,
+    pub musbfsfc: bool,
     pub base_address: Option<u32>,
     pub fifo: FifoConfig,
     #[serde(default)]

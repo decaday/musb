@@ -2,7 +2,7 @@ name: py32f07x
 # Used for CI compilation verification
 target: thumbv6m-none-eabi
 block: py32
-lite: true
+musbfsfc: true
 base_address: 0x40005c00
 fifo:
   type: fixed

@@ -153,8 +153,8 @@ pub fn profile_table(profiles: &[Profile], path: &Path) -> Result<()> {
                 cfgs.push("musb_shared_fifo");
             }
         }
-        if profile.lite {
-            cfgs.push("musb_lite");
+        if profile.musbfsfc {
+            cfgs.push("musbfsfc");
         }
         if profile.base_address.is_some() {
             cfgs.push("musb_usb_instance");

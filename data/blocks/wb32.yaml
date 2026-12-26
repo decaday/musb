@@ -13,7 +13,7 @@ block/USB:
     description: USB power management register.
     byte_offset: 0x01
     bit_size: 8
-    fieldset: regs_peri_lite/POWER.yaml
+    fieldset: regs_peri_musbfsfc/POWER.yaml
   - name: INTRTX
     description: Interrupt status for EP0 and IN endpoints (INTRIN).
     byte_offset: 0x02
@@ -28,7 +28,7 @@ block/USB:
     description: USB interrupt status register.
     byte_offset: 0x06
     bit_size: 8
-    fieldset: regs_peri_lite/INTRUSB.yaml
+    fieldset: regs_peri_musbfsfc/INTRUSB.yaml
   - name: INTRTXE
     description: Interrupt enable for EP0 and IN endpoints (INTRINE).
     byte_offset: 0x07
@@ -43,7 +43,7 @@ block/USB:
     description: USB interrupt enable register.
     byte_offset: 0x0B
     bit_size: 8
-    fieldset: regs_peri_lite/INTRUSBE.yaml
+    fieldset: regs_peri_musbfsfc/INTRUSBE.yaml
   - name: FRAME
     description: Frame number bits 0 to 7 (FRAMEL; FRAMEH is at 0x0D).
     byte_offset: 0x0C
@@ -68,7 +68,7 @@ block/USB:
     description: Control and status register 1 for IN endpoints (INCSR1).
     byte_offset: 0x11
     bit_size: 8
-    fieldset: regs_peri_lite/TXCSRL.yaml
+    fieldset: regs_peri_musbfsfc/TXCSRL.yaml
   - name: TXCSRH
     description: Control and status register 2 for IN endpoints (INCSR2).
     byte_offset: 0x12
@@ -88,7 +88,7 @@ block/USB:
     description: Control and status register 2 for OUT endpoints (OUTCSR2).
     byte_offset: 0x15
     bit_size: 8
-    fieldset: regs_peri_lite/RXCSRH.yaml
+    fieldset: regs_peri_musbfsfc/RXCSRH.yaml
   - name: COUNT0
     description: Data count for endpoint 0.
     byte_offset: 0x16

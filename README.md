@@ -9,7 +9,7 @@
 
 musb(Mentor USB) Registers and `embassy-usb-driver` , `usb-device` Implementation.
 
-The MUSBMHDRC (musb) is a USB 2.0 Multi-Point, Dual-Role Controller designed by Mentor Graphics Corp. It is widely used by various manufacturers in microcontrollers and SoCs, including companies like TI, MediaTek, Puya, Allwinner, and others.
+The `MUSBMHDRC` (musb) is a USB 2.0 Multi-Point, Dual-Role Controller designed by Mentor Graphics Corp. Other MUSB variants include  `MUSBFSFC` and `MUSBHSFC`. MUSB controllers are widely used in microcontrollers and SoCs from TI, MediaTek, Puya, Allwinner, and others.
 
 ## Quick Start
 
@@ -22,6 +22,8 @@ These built-in profiles are used via Cargo features (see below), with only one s
 - `builtin-sf32lb52x`
 
 - `builtin-wb32fq95` (WB32FQ95xx)
+
+- `builtin-mspm0g518x`
 
 - `builtin-std-8bep-2048` (8 bidirectional endpoints, 2048K FIFO size in total, without instance)
 
