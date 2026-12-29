@@ -1,206 +1,185 @@
-use embassy_usb_driver::{Direction, EndpointType};
+//! Endpoint selection and FIFO allocation for one MUSB controller.
 
-use crate::info::ENDPOINTS;
+pub use embassy_usb_driver::{Direction, EndpointType};
+
 #[cfg(not(musb_fixed_fifo))]
 use crate::info::TOTAL_FIFO_SIZE;
+use crate::info::{EpDirection, ENDPOINTS};
 
+const EP0_FIFO_BYTES: u16 = 64;
+
+/// Configuration for one direction of an endpoint.
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Debug, Clone, Copy)]
 pub struct EndpointConfig {
-    pub ep_type: EndpointType,
-    pub tx_max_packet_size: u16,
-    pub rx_max_packet_size: u16,
-    
+    pub(crate) ep_type: EndpointType,
+    pub(crate) max_packet_size: u16,
+    /// FIFOSZ encodes log2 of the number of 8-byte units.
     #[cfg(not(musb_fixed_fifo))]
-    pub tx_fifo_size_bits: u8,
+    pub(crate) fifo_size_code: u8,
     #[cfg(not(musb_fixed_fifo))]
-    pub rx_fifo_size_bits: u8,
-
-    #[cfg(not(musb_fixed_fifo))]
-    pub tx_fifo_addr_8bytes: u16,
-    #[cfg(not(musb_fixed_fifo))]
-    pub rx_fifo_addr_8bytes: u16,
+    pub(crate) fifo_addr_8bytes: u16,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct EndpointData {
-    pub ep_conf: EndpointConfig,
-    pub used_tx: bool,
-    pub used_rx: bool,
+impl EndpointConfig {
+    pub const fn ep_type(&self) -> EndpointType {
+        self.ep_type
+    }
+
+    pub const fn max_packet_size(&self) -> u16 {
+        self.max_packet_size
+    }
 }
 
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndpointAllocError {
     EndpointOverflow,
     InvalidEndpoint,
-    EpDirNotSupported,
-    EpUsed,
-    MaxPacketSizeBiggerThanEpFifoSize,
+    DirectionNotSupported,
+    EndpointInUse,
+    MaxPacketSizeExceeded,
     #[cfg(not(musb_fixed_fifo))]
     BufferOverflow,
 }
 
-pub fn alloc_endpoint(
-    alloc: &mut [EndpointData; ENDPOINTS.len()],
-    #[cfg(not(musb_fixed_fifo))] next_fifo_addr_8bytes: &mut u16,
-    ep_type: EndpointType,
-    ep_index: Option<u8>,
-    direction: Direction,
-    max_packet_size: u16,
-) -> Result<u8, EndpointAllocError> {
-    let res = if let Some(index) = ep_index {
-        if index >= ENDPOINTS.len() as u8 {
-            return Err(EndpointAllocError::InvalidEndpoint);
-        }
-        if index == 0 {
-            Some((0, &mut alloc[0]))
-        } else {
-            check_endpoint(
-                &alloc[index as usize],
-                ep_type,
-                index,
-                direction,
-                max_packet_size,
-                true,
-            )?;
-            Some((index as usize, &mut alloc[index as usize]))
-        }
-    } else {
-        // Pair different types on one endpoint number only when nothing else is
-        // free, so endpoints that fit before keep their numbers.
-        let fits = |alloc: &[EndpointData], mixed| {
-            alloc.iter().enumerate().position(|(i, ep)| {
-                // EP0 is reserved for control pipe
-                i != 0
-                    && check_endpoint(ep, ep_type, i as _, direction, max_packet_size, mixed)
-                        .is_ok()
-            })
-        };
-        fits(alloc, false)
-            .or_else(|| fits(alloc, true))
-            .map(|i| (i, &mut alloc[i]))
-    };
-
-    let (index, ep) = match res {
-        Some(x) => x,
-        None => return Err(EndpointAllocError::EndpointOverflow),
-    };
-
-    // --- Dynamic FIFO Allocation Logic ---
+/// Tracks the endpoint directions and FIFO space reserved by a driver.
+pub struct EndpointAllocator {
+    tx: [Option<EndpointConfig>; ENDPOINTS.len()],
+    rx: [Option<EndpointConfig>; ENDPOINTS.len()],
     #[cfg(not(musb_fixed_fifo))]
-    if index == 0 {
-        assert!(max_packet_size <= 64, "endpoint 0 max packet size must be <= 64");
-        match direction {
-            // EP0 has fixed FIFO size(64k) and address.
-            Direction::Out => {
-                ep.ep_conf.rx_max_packet_size = max_packet_size;
-                ep.ep_conf.rx_fifo_size_bits = 0;
-                ep.ep_conf.rx_fifo_addr_8bytes = 0;
-            }
-            Direction::In => {
-                ep.ep_conf.tx_max_packet_size = max_packet_size;
-                ep.ep_conf.tx_fifo_size_bits =0;
-                ep.ep_conf.tx_fifo_addr_8bytes = 0;
-            }
-        }
-    }
-    else {
-        let fifo_size_bytes = max_packet_size.next_power_of_two().max(8);
-        let assigned_addr_8bytes = *next_fifo_addr_8bytes;
-        *next_fifo_addr_8bytes = assigned_addr_8bytes
-            .checked_add(fifo_size_bytes / 8)
-            .filter(|&end| end <= TOTAL_FIFO_SIZE / 8)
-            .ok_or(EndpointAllocError::BufferOverflow)?;
-
-        match direction {
-            Direction::Out => {
-                ep.ep_conf.rx_max_packet_size = max_packet_size;
-                ep.ep_conf.rx_fifo_size_bits = fifo_size_bytes.trailing_zeros() as u8;
-                ep.ep_conf.rx_fifo_addr_8bytes = assigned_addr_8bytes;
-            }
-            Direction::In => {
-                ep.ep_conf.tx_max_packet_size = max_packet_size;
-                ep.ep_conf.tx_fifo_size_bits = fifo_size_bytes.trailing_zeros() as u8;
-                ep.ep_conf.tx_fifo_addr_8bytes = assigned_addr_8bytes;
-            }
-        }
-    }
-    
-    #[cfg(musb_fixed_fifo)]
-    {
-        // For fixed FIFO, we don't calculate or assign, just record the packet size.
-        // The sizes and addresses will be retrieved from `crate::generated`.
-        match direction {
-            Direction::Out => ep.ep_conf.rx_max_packet_size = max_packet_size,
-            Direction::In => ep.ep_conf.tx_max_packet_size = max_packet_size,
-        }
-    }
-
-    ep.ep_conf.ep_type = ep_type;
-    match direction {
-        Direction::Out => ep.used_rx = true,
-        Direction::In => ep.used_tx = true,
-    };
-
-    Ok(index as u8)
+    next_fifo_addr_8bytes: u16,
 }
 
-fn check_endpoint(
-    ep: &EndpointData,
-    alloc_ep_type: EndpointType,
-    index: u8,
-    direction: Direction,
-    max_packet_size: u16,
-    mixed: bool,
-) -> Result<(), EndpointAllocError> {
-    let used = ep.used_rx || ep.used_tx;
-    let _ = index;
-
-    #[cfg(musb_shared_fifo)]
-    if used && index != 0 { return Err(EndpointAllocError::EpUsed) }
-
-    if max_packet_size > ENDPOINTS[index as usize].max_packet_size {
-        return Err(EndpointAllocError::MaxPacketSizeBiggerThanEpFifoSize);
-    }
-
-    if ENDPOINTS[index as usize].ep_direction != crate::info::EpDirection::RXTX {
-        match direction {
-            Direction::Out => {
-                if ENDPOINTS[index as usize].ep_direction != crate::info::EpDirection::RX {
-                    return Err(EndpointAllocError::EpDirNotSupported);
-                }
-            }
-            Direction::In => {
-                if ENDPOINTS[index as usize].ep_direction != crate::info::EpDirection::TX {
-                    return Err(EndpointAllocError::EpDirNotSupported);
-                }
-            }
-        }
-    }
-
-    let used_dir = match direction {
-        Direction::Out => ep.used_rx,
-        Direction::In => ep.used_tx,
-    };
-
-    // Without a shared FIFO, IN and OUT of one endpoint number have their own
-    // FIFO and CSRs, so they can be of different types. Only the ISO bit comes
-    // from the single `ep_type` kept per number.
-    #[cfg(not(musb_shared_fifo))]
-    if mixed && used && !used_dir {
-        let iso = EndpointType::Isochronous;
-        if ep.ep_conf.ep_type != iso && alloc_ep_type != iso {
-            return Ok(());
-        }
-    }
-    let _ = mixed;
-
-    if alloc_ep_type == EndpointType::Bulk && used {
-        return Err(EndpointAllocError::EpUsed);
-    }
-    
-    if !used || (ep.ep_conf.ep_type == alloc_ep_type && !used_dir) {
-        Ok(())
-    } else {
-        Err(EndpointAllocError::EpUsed)
+impl Default for EndpointAllocator {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
+impl EndpointAllocator {
+    pub const fn new() -> Self {
+        Self {
+            tx: [None; ENDPOINTS.len()],
+            rx: [None; ENDPOINTS.len()],
+            // Both directions of EP0 share the first 64 bytes, even with a smaller MAXP.
+            #[cfg(not(musb_fixed_fifo))]
+            next_fifo_addr_8bytes: EP0_FIFO_BYTES / 8,
+        }
+    }
+
+    /// Returns `None` for an unallocated direction or an out-of-range index.
+    pub fn config(&self, index: usize, dir: Direction) -> Option<&EndpointConfig> {
+        let configs = match dir {
+            Direction::In => &self.tx,
+            Direction::Out => &self.rx,
+        };
+        configs.get(index)?.as_ref()
+    }
+
+    /// Reserve one endpoint direction. Errors leave all reservations unchanged.
+    /// Control transfers require an explicit request for endpoint zero.
+    pub fn allocate(
+        &mut self,
+        ep_type: EndpointType,
+        requested: Option<usize>,
+        dir: Direction,
+        max_packet_size: u16,
+    ) -> Result<usize, EndpointAllocError> {
+        let index = self.select_endpoint(ep_type, requested, dir, max_packet_size)?;
+
+        #[cfg(not(musb_fixed_fifo))]
+        let (fifo_size_code, fifo_addr_8bytes) = if index == 0 {
+            ((EP0_FIFO_BYTES / 8).ilog2() as u8, 0)
+        } else {
+            let units = max_packet_size.div_ceil(8).next_power_of_two();
+            let start = self.next_fifo_addr_8bytes;
+            let end = start + units;
+            if end > TOTAL_FIFO_SIZE / 8 {
+                return Err(EndpointAllocError::BufferOverflow);
+            }
+            self.next_fifo_addr_8bytes = end;
+            (units.ilog2() as u8, start)
+        };
+
+        let slots = match dir {
+            Direction::In => &mut self.tx,
+            Direction::Out => &mut self.rx,
+        };
+        slots[index] = Some(EndpointConfig {
+            ep_type,
+            max_packet_size,
+            #[cfg(not(musb_fixed_fifo))]
+            fifo_size_code,
+            #[cfg(not(musb_fixed_fifo))]
+            fifo_addr_8bytes,
+        });
+        Ok(index)
+    }
+
+    fn select_endpoint(
+        &self,
+        ep_type: EndpointType,
+        requested: Option<usize>,
+        dir: Direction,
+        max_packet_size: u16,
+    ) -> Result<usize, EndpointAllocError> {
+        use EndpointAllocError::*;
+
+        let is_ep0 = requested == Some(0);
+        let is_control = ep_type == EndpointType::Control;
+        // A full-speed packet carries at most 1023 bytes.
+        if !(1..=1023).contains(&max_packet_size) || is_ep0 != is_control {
+            return Err(InvalidEndpoint);
+        }
+
+        let opposite = match dir {
+            Direction::In => Direction::Out,
+            Direction::Out => Direction::In,
+        };
+        let check = |index: usize, allow_fallback: bool| {
+            let info = ENDPOINTS.get(index).ok_or(InvalidEndpoint)?;
+            if max_packet_size > info.max_packet_size
+                || (index == 0 && max_packet_size > EP0_FIFO_BYTES)
+            {
+                return Err(MaxPacketSizeExceeded);
+            }
+            if matches!(
+                (info.ep_direction, dir),
+                (EpDirection::RX, Direction::In) | (EpDirection::TX, Direction::Out)
+            ) {
+                return Err(DirectionNotSupported);
+            }
+            if self.config(index, dir).is_some() {
+                return Err(EndpointInUse);
+            }
+            if let Some(other) = self.config(index, opposite) {
+                if index != 0 && cfg!(musb_shared_fifo) {
+                    return Err(EndpointInUse);
+                }
+                if !can_pair(ep_type, other.ep_type, allow_fallback) {
+                    return Err(EndpointInUse);
+                }
+            }
+            Ok(())
+        };
+
+        if let Some(index) = requested {
+            check(index, true)?;
+            return Ok(index);
+        }
+
+        // Prefer a dedicated number for bulk. Only share it or mix non-ISO
+        // types when the first pass cannot place the endpoint.
+        let find = |allow_fallback| (1..ENDPOINTS.len()).find(|&i| check(i, allow_fallback).is_ok());
+        find(false).or_else(|| find(true)).ok_or(EndpointOverflow)
+    }
+}
+
+fn can_pair(ep_type: EndpointType, other_type: EndpointType, allow_fallback: bool) -> bool {
+    let same_non_bulk = ep_type == other_type && ep_type != EndpointType::Bulk;
+    let fallback_non_iso = allow_fallback
+        && ep_type != EndpointType::Isochronous
+        && other_type != EndpointType::Isochronous;
+    same_non_bulk || fallback_non_iso
+}

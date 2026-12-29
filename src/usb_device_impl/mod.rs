@@ -17,15 +17,14 @@
 use core::marker::PhantomData;
 use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
-use embassy_usb_driver::{Direction, EndpointType};
 use usb_device::bus::PollResult;
 use usb_device::{UsbDirection, UsbError};
 
-use crate::alloc_endpoint::{self, EndpointAllocError, EndpointConfig, EndpointData};
+use crate::alloc_endpoint::{Direction, EndpointAllocError, EndpointAllocator, EndpointType};
 use crate::common_impl;
-use crate::{trace, warn};
-use crate::MusbInstance;
 use crate::info::ENDPOINTS;
+use crate::MusbInstance;
+use crate::{trace, warn};
 
 mod control_state;
 use control_state::{ControlState, ControlStateEnum};
@@ -35,7 +34,7 @@ compile_error!("`usb-device` driver does not currently support dynamic FIFO size
 
 pub struct UsbdBus<T: MusbInstance> {
     phantom: PhantomData<T>,
-    endpoints: [EndpointData; ENDPOINTS.len()],
+    endpoints: EndpointAllocator,
     control_state: ControlState,
 }
 
@@ -43,23 +42,7 @@ impl<T: MusbInstance> UsbdBus<T> {
     pub fn new() -> Self {
         Self {
             phantom: PhantomData,
-            endpoints: [EndpointData {
-                ep_conf: EndpointConfig {
-                    ep_type: EndpointType::Bulk,
-                    tx_max_packet_size: 0,
-                    rx_max_packet_size: 0,
-                    #[cfg(not(musb_fixed_fifo))]
-                    tx_fifo_size_bits: 0,
-                    #[cfg(not(musb_fixed_fifo))]
-                    rx_fifo_size_bits: 0,
-                    #[cfg(not(musb_fixed_fifo))]
-                    tx_fifo_addr_8bytes: 0,
-                    #[cfg(not(musb_fixed_fifo))]
-                    rx_fifo_addr_8bytes: 0,
-                },
-                used_tx: false,
-                used_rx: false,
-            }; ENDPOINTS.len()],
+            endpoints: EndpointAllocator::new(),
             control_state: ControlState::new(),
         }
     }
@@ -77,7 +60,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
         if ep_addr.is_some_and(|addr| addr.direction() != ep_dir) {
             return Err(UsbError::InvalidEndpoint);
         }
-        let index = ep_addr.map(|addr| addr.index() as u8);
+        let index = ep_addr.map(|addr| addr.index());
         let ep_type = match ep_type {
             usb_device::endpoint::EndpointType::Bulk => EndpointType::Bulk,
             usb_device::endpoint::EndpointType::Interrupt => EndpointType::Interrupt,
@@ -89,17 +72,18 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
             usb_device::UsbDirection::Out => Direction::Out,
         };
 
-        alloc_endpoint::alloc_endpoint(&mut self.endpoints, ep_type, index, dir, max_packet_size)
+        self.endpoints
+            .allocate(ep_type, index, dir, max_packet_size)
             .map_err(|e| match e {
                 EndpointAllocError::EndpointOverflow => UsbError::EndpointOverflow,
-                EndpointAllocError::InvalidEndpoint => UsbError::InvalidEndpoint,
+                EndpointAllocError::InvalidEndpoint
+                | EndpointAllocError::DirectionNotSupported
+                | EndpointAllocError::EndpointInUse => UsbError::InvalidEndpoint,
                 #[cfg(not(musb_fixed_fifo))]
                 EndpointAllocError::BufferOverflow => UsbError::EndpointMemoryOverflow,
-                EndpointAllocError::EpDirNotSupported => UsbError::InvalidEndpoint,
-                EndpointAllocError::EpUsed => UsbError::InvalidEndpoint,
-                EndpointAllocError::MaxPacketSizeBiggerThanEpFifoSize => UsbError::EndpointMemoryOverflow,
+                EndpointAllocError::MaxPacketSizeExceeded => UsbError::EndpointMemoryOverflow,
             })
-            .map(|index| usb_device::endpoint::EndpointAddress::from_parts(index as usize, ep_dir))
+            .map(|index| usb_device::endpoint::EndpointAddress::from_parts(index, ep_dir))
     }
 
     fn enable(&mut self) {
@@ -111,16 +95,16 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
         trace!("call reset");
         T::regs().power().write(|w| w.set_suspend_mode(true));
 
-        self.endpoints.iter().enumerate().for_each(|(index, ep)| {
-            if ep.used_tx {
+        for index in 0..ENDPOINTS.len() {
+            if let Some(config) = self.endpoints.config(index, Direction::In) {
                 trace!("call ep_tx_enable, index = {}", index);
-                common_impl::ep_tx_enable::<T>(index as _, &ep.ep_conf);
+                common_impl::ep_tx_enable::<T>(index as _, config);
             }
-            if ep.used_rx {
+            if let Some(config) = self.endpoints.config(index, Direction::Out) {
                 trace!("call ep_rx_enable, index = {}", index);
-                common_impl::ep_rx_enable::<T>(index as _, &ep.ep_conf);
+                common_impl::ep_rx_enable::<T>(index as _, config);
             }
-        });
+        }
 
         self.control_state.set_state(ControlStateEnum::Idle);
         self.control_state.reset_tx_len();
@@ -143,10 +127,14 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
             index,
             self.control_state.get_state()
         );
+        let config = self
+            .endpoints
+            .config(index, Direction::In)
+            .ok_or(UsbError::InvalidEndpoint)?;
         let regs = T::regs();
         regs.index().write(|w| w.set_index(index as _));
 
-        if buf.len() > self.endpoints[index].ep_conf.tx_max_packet_size as usize {
+        if buf.len() > usize::from(config.max_packet_size) {
             return Err(UsbError::BufferOverflow);
         }
         let unready = if index == 0 {
@@ -181,9 +169,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                         regs.csr0l().modify(|w| w.set_data_end(true));
                         self.control_state.set_state(ControlStateEnum::Idle);
                         // trace!("WRITE END, tx_len = 0, buf.len() = {}", buf.len());
-                    } else if buf.len()
-                        < self.endpoints[0].ep_conf.tx_max_packet_size as usize
-                    {
+                    } else if buf.len() < usize::from(config.max_packet_size) {
                         // Last Package. include ZLP
                         regs.csr0l().modify(|w| w.set_data_end(true));
                         self.control_state.set_state(ControlStateEnum::Idle);
@@ -220,6 +206,10 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
         let index = ep_addr.index();
         trace!("READ, buf.len() = {}, index = {}", buf.len(), index);
 
+        let config = self
+            .endpoints
+            .config(index, Direction::Out)
+            .ok_or(UsbError::InvalidEndpoint)?;
         let regs = T::regs();
         regs.index().write(|w| w.set_index(index as _));
 
@@ -238,10 +228,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
         } else {
             regs.rxcount().read().count() as u16
         };
-        if index != 0
-            && (read_count as usize > buf.len()
-                || read_count > self.endpoints[index].ep_conf.rx_max_packet_size)
-        {
+        if index != 0 && (read_count as usize > buf.len() || read_count > config.max_packet_size) {
             common_impl::discard_rx_packet::<T>(index, read_count as usize);
             return Err(UsbError::BufferOverflow);
         }
@@ -276,9 +263,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                     }
                 }
                 ControlStateEnum::DataOut => {
-                    if (read_count as u32)
-                        < self.endpoints[0].ep_conf.rx_max_packet_size as u32
-                    {
+                    if read_count < config.max_packet_size {
                         // Last Package. include ZLP
                         regs.csr0l().modify(|w| w.set_data_end(true));
                         self.control_state.set_state(ControlStateEnum::Idle);
