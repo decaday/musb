@@ -7,6 +7,20 @@ use crate::regs::vals::EndpointDirection;
 use crate::{trace, warn, MusbInstance};
 use crate::info::ENDPOINTS;
 
+/// Run `f` with `INDEX` selected to `index` inside a critical section so
+/// concurrent tasks or interrupts cannot switch the selected endpoint.
+#[inline]
+pub fn with_indexed_ep<T: MusbInstance, R>(
+    index: usize,
+    f: impl FnOnce(crate::regs::Usb) -> R,
+) -> R {
+    critical_section::with(|_| {
+        let regs = T::regs();
+        regs.index().write(|w| w.set_index(index as u8));
+        f(regs)
+    })
+}
+
 pub fn bus_init<T: MusbInstance>() {
     T::regs().intrusbe().write(|w| {
         w.set_reset_enable(true);
@@ -19,72 +33,69 @@ pub fn bus_init<T: MusbInstance>() {
 }
 
 pub fn ep_tx_stall<T: MusbInstance>(index: u8, stalled: bool) {
-    let regs = T::regs();
-    regs.index().write(|w| w.set_index(index as _));
-
-    if index == 0 {
-        regs.csr0l().write(|w| {
-            w.set_send_stall(stalled);
-            // TODO
-            // if stalled { w.set_serviced_tx_pkt_rdy(true); }
-        });
-    } else {
-        regs.txcsrl().write(|w| {
-            w.set_send_stall(stalled);
-            if !stalled {
-                w.set_sent_stall(false);
-                w.set_clr_data_tog(true);
-            }
-        });
-    }
+    with_indexed_ep::<T, _>(index as usize, |regs| {
+        if index == 0 {
+            regs.csr0l().write(|w| {
+                w.set_send_stall(stalled);
+                // TODO
+                // if stalled { w.set_serviced_tx_pkt_rdy(true); }
+            });
+        } else {
+            regs.txcsrl().write(|w| {
+                w.set_send_stall(stalled);
+                if !stalled {
+                    w.set_sent_stall(false);
+                    w.set_clr_data_tog(true);
+                }
+            });
+        }
+    });
 }
 
 #[inline]
 pub fn ep_rx_stall<T: MusbInstance>(index: u8, stalled: bool) {
-    let regs = T::regs();
-    regs.index().write(|w| w.set_index(index as _));
-    if index == 0 {
-        regs.csr0l().write(|w| {
-            w.set_send_stall(stalled);
-            if stalled {
-                w.set_serviced_rx_pkt_rdy(true);
-            }
-        });
-    } else {
-        regs.rxcsrl().write(|w| {
-            w.set_send_stall(stalled);
-            if !stalled {
-                w.set_sent_stall(false);
-                w.set_clr_data_tog(true);
-            }
-        });
-    }
+    with_indexed_ep::<T, _>(index as usize, |regs| {
+        if index == 0 {
+            regs.csr0l().write(|w| {
+                w.set_send_stall(stalled);
+                if stalled {
+                    w.set_serviced_rx_pkt_rdy(true);
+                }
+            });
+        } else {
+            regs.rxcsrl().write(|w| {
+                w.set_send_stall(stalled);
+                if !stalled {
+                    w.set_sent_stall(false);
+                    w.set_clr_data_tog(true);
+                }
+            });
+        }
+    });
 }
 
 #[inline]
 pub fn ep_rx_is_stalled<T: MusbInstance>(index: u8) -> bool {
-    let regs = T::regs();
-    regs.index().write(|w| w.set_index(index as _));
-
-    if index == 0 {
-        // TODO: py32 offiial CherryUsb port returns false directly for EP0
-        regs.csr0l().read().send_stall()
-    } else {
-        regs.rxcsrl().read().send_stall()
-    }
+    with_indexed_ep::<T, _>(index as usize, |regs| {
+        if index == 0 {
+            // TODO: py32 offiial CherryUsb port returns false directly for EP0
+            regs.csr0l().read().send_stall()
+        } else {
+            regs.rxcsrl().read().send_stall()
+        }
+    })
 }
 
 #[inline]
 pub fn ep_tx_is_stalled<T: MusbInstance>(index: u8) -> bool {
-    let regs = T::regs();
-    regs.index().write(|w| w.set_index(index as _));
-
-    if index == 0 {
-        // TODO: py32 offiial CherryUsb port returns false directly for EP0
-        regs.csr0l().read().send_stall()
-    } else {
-        regs.txcsrl().read().send_stall()
-    }
+    with_indexed_ep::<T, _>(index as usize, |regs| {
+        if index == 0 {
+            // TODO: py32 offiial CherryUsb port returns false directly for EP0
+            regs.csr0l().read().send_stall()
+        } else {
+            regs.txcsrl().read().send_stall()
+        }
+    })
 }
 
 pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
@@ -105,76 +116,74 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         config.ep_type
     );
 
-    T::regs().index().write(|w| w.set_index(index));
-    if index == 0 {
-        T::regs().intrtxe().modify(|w| w.set_ep_txe(0, true));
-        T::regs().csr0l().modify(|w| {
-             w.set_serviced_rx_pkt_rdy(true);
-             w.set_serviced_setup_end(true);
-        });
-        #[cfg(not(musbfsfc))]
-        T::regs().csr0h().modify(|w| {
-            w.set_flush_fifo(true);
-        });
-    } else {
-        T::regs()
-            .intrtxe()
-            .modify(|w| w.set_ep_txe(index as _, true));
-    }
-
-    // T::regs().txcsrh().write(|w| {
-    //     w.set_auto_set(true);
-    // });
-
-    // TODO: DMA
-
-    if index != 0 {
-        // This logic is only compiled when we are NOT using fixed FIFOs.
-        #[cfg(not(musb_fixed_fifo))]
-        {
-            T::regs().tx_fifo_sz().write(|w| {
-                let size_code = (config.tx_fifo_size_bits - 3) as u8;
-                w.set_sz(size_code);
-                w.set_dpb(false);
+    with_indexed_ep::<T, _>(index as usize, |regs| {
+        if index == 0 {
+            regs.intrtxe().modify(|w| w.set_ep_txe(0, true));
+            regs.csr0l().modify(|w| {
+                w.set_serviced_rx_pkt_rdy(true);
+                w.set_serviced_setup_end(true);
             });
-            T::regs().tx_fifo_add().write(|w| w.set_add(config.tx_fifo_addr_8bytes));
+            #[cfg(not(musbfsfc))]
+            regs.csr0h().modify(|w| {
+                w.set_flush_fifo(true);
+            });
+        } else {
+            regs.intrtxe().modify(|w| w.set_ep_txe(index as _, true));
         }
 
-        cfg_if::cfg_if! {
-            if #[cfg(musbfsfc)] {
-                if config.tx_max_packet_size % 8 != 0 {
-                    warn!("MUSBFSFC TX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
-                        ((config.tx_max_packet_size + 7) / 8) * 8
-                    );
-                }
+        // T::regs().txcsrh().write(|w| {
+        //     w.set_auto_set(true);
+        // });
 
-                // MUSBFSFC encodes MAXP in units of 8 bytes.
-                T::regs()
-                    .txmaxp()
-                    .write(|w| w.set_maxp(((config.tx_max_packet_size + 7) / 8) as _));
-            } else {
-                // The std layout encodes MAXP in bytes.
-                T::regs()
-                    .txmaxp()
-                    .write(|w| w.set_maxp(config.tx_max_packet_size));
+        // TODO: DMA
+
+        if index != 0 {
+            // This logic is only compiled when we are NOT using fixed FIFOs.
+            #[cfg(not(musb_fixed_fifo))]
+            {
+                regs.tx_fifo_sz().write(|w| {
+                    let size_code = (config.tx_fifo_size_bits - 3) as u8;
+                    w.set_sz(size_code);
+                    w.set_dpb(false);
+                });
+                regs.tx_fifo_add()
+                    .write(|w| w.set_add(config.tx_fifo_addr_8bytes));
+            }
+
+            cfg_if::cfg_if! {
+                if #[cfg(musbfsfc)] {
+                    if config.tx_max_packet_size % 8 != 0 {
+                        warn!("MUSBFSFC TX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
+                            ((config.tx_max_packet_size + 7) / 8) * 8
+                        );
+                    }
+
+                    // MUSBFSFC encodes MAXP in units of 8 bytes.
+                    regs.txmaxp()
+                        .write(|w| w.set_maxp(((config.tx_max_packet_size + 7) / 8) as _));
+                } else {
+                    // The std layout encodes MAXP in bytes.
+                    regs.txmaxp()
+                        .write(|w| w.set_maxp(config.tx_max_packet_size));
+                }
+            }
+
+            regs.txcsrl().write(|w| {
+                w.set_clr_data_tog(true);
+            });
+
+            regs.txcsrh().modify(|w| {
+                w.set_iso(config.ep_type == EndpointType::Isochronous);
+                #[cfg(musb_shared_fifo)]
+                w.set_mode(EndpointDirection::Tx);
+            });
+
+            if regs.txcsrl().read().fifo_not_empty() {
+                regs.txcsrl().modify(|w| w.set_flush_fifo(true));
+                regs.txcsrl().modify(|w| w.set_flush_fifo(true));
             }
         }
-
-        T::regs().txcsrl().write(|w| {
-            w.set_clr_data_tog(true);
-        });
-
-        T::regs().txcsrh().modify(|w| {
-            w.set_iso(config.ep_type == EndpointType::Isochronous);
-            #[cfg(musb_shared_fifo)]
-            w.set_mode(EndpointDirection::Tx);
-        });
-
-        if T::regs().txcsrl().read().fifo_not_empty() {
-            T::regs().txcsrl().modify(|w| w.set_flush_fifo(true));
-            T::regs().txcsrl().modify(|w| w.set_flush_fifo(true));
-        }
-    }
+    });
 }
 
 pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
@@ -195,102 +204,103 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         config.ep_type
     );
 
-    T::regs().index().write(|w| w.set_index(index));
-
-    if index == 0 {
-        T::regs().intrtxe().modify(|w|
-            // EP0 has only one interrupt enable register
-            w.set_ep_txe(0, true));
-        T::regs().csr0l().modify(|w| {
-             w.set_serviced_rx_pkt_rdy(true);
-             w.set_serviced_setup_end(true);
-        });
-        #[cfg(not(musbfsfc))]
-        T::regs().csr0h().modify(|w| {
-            w.set_flush_fifo(true);
-        });
-    } else {
-        T::regs()
-            .intrrxe()
-            .modify(|w| w.set_ep_rxe(index as _, true));
-
-        // T::regs().rxcsrh().write(|w| {
-        //     w.set_auto_clear(true);
-        // });
-
-        #[cfg(not(musb_fixed_fifo))]
-        {
-            T::regs().rx_fifo_sz().write(|w| {
-                let size_code = (config.rx_fifo_size_bits - 3) as u8;
-                w.set_sz(size_code);
-                w.set_dpb(false);
+    with_indexed_ep::<T, _>(index as usize, |regs| {
+        if index == 0 {
+            regs.intrtxe().modify(|w|
+                // EP0 has only one interrupt enable register
+                w.set_ep_txe(0, true));
+            regs.csr0l().modify(|w| {
+                w.set_serviced_rx_pkt_rdy(true);
+                w.set_serviced_setup_end(true);
             });
-            T::regs().rx_fifo_add().write(|w| w.set_add(config.rx_fifo_addr_8bytes));
-        }
-    
-        cfg_if::cfg_if! {
-            if #[cfg(musbfsfc)] {
-                if config.rx_max_packet_size % 8 != 0 {
-                    warn!("MUSBFSFC RX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
-                        ((config.rx_max_packet_size + 7) / 8) * 8
-                    );
+            #[cfg(not(musbfsfc))]
+            regs.csr0h().modify(|w| {
+                w.set_flush_fifo(true);
+            });
+        } else {
+            regs.intrrxe().modify(|w| w.set_ep_rxe(index as _, true));
+
+            // T::regs().rxcsrh().write(|w| {
+            //     w.set_auto_clear(true);
+            // });
+
+            #[cfg(not(musb_fixed_fifo))]
+            {
+                regs.rx_fifo_sz().write(|w| {
+                    let size_code = (config.rx_fifo_size_bits - 3) as u8;
+                    w.set_sz(size_code);
+                    w.set_dpb(false);
+                });
+                regs.rx_fifo_add()
+                    .write(|w| w.set_add(config.rx_fifo_addr_8bytes));
+            }
+
+            cfg_if::cfg_if! {
+                if #[cfg(musbfsfc)] {
+                    if config.rx_max_packet_size % 8 != 0 {
+                        warn!("MUSBFSFC RX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
+                            ((config.rx_max_packet_size + 7) / 8) * 8
+                        );
+                    }
+                    // MUSBFSFC encodes MAXP in units of 8 bytes.
+                    regs.rxmaxp()
+                        .write(|w| w.set_maxp(((config.rx_max_packet_size + 7) / 8) as _));
+                } else {
+                    regs.rxmaxp()
+                        .write(|w| w.set_maxp(config.rx_max_packet_size));
                 }
-                // MUSBFSFC encodes MAXP in units of 8 bytes.
-                T::regs()
-                    .rxmaxp()
-                    .write(|w| w.set_maxp(((config.rx_max_packet_size + 7) / 8) as _));
-            } else {
-                T::regs()
-                    .rxmaxp()
-                    .write(|w| w.set_maxp(config.rx_max_packet_size));
+            }
+
+            regs.rxcsrl().write(|w| {
+                w.set_clr_data_tog(true);
+            });
+
+            #[cfg(musb_shared_fifo)]
+            regs.txcsrh().write(|w| w.set_mode(EndpointDirection::Rx));
+
+            //TODO: DMA
+
+            if config.ep_type == EndpointType::Isochronous {
+                regs.rxcsrh().write(|w| {
+                    w.set_iso(true);
+                });
+            }
+
+            if regs.rxcsrl().read().rx_pkt_rdy() {
+                regs.rxcsrl().modify(|w| w.set_flush_fifo(true));
+                regs.rxcsrl().modify(|w| w.set_flush_fifo(true));
             }
         }
-
-        T::regs().rxcsrl().write(|w| {
-            w.set_clr_data_tog(true);
-        });
-
-        #[cfg(musb_shared_fifo)]
-        T::regs()
-            .txcsrh()
-            .write(|w| w.set_mode(EndpointDirection::Rx));
-
-        //TODO: DMA
-
-        if config.ep_type == EndpointType::Isochronous {
-            T::regs().rxcsrh().write(|w| {
-                w.set_iso(true);
-            });
-        }
-
-        if T::regs().rxcsrl().read().rx_pkt_rdy() {
-            T::regs().rxcsrl().modify(|w| w.set_flush_fifo(true));
-            T::regs().rxcsrl().modify(|w| w.set_flush_fifo(true));
-        }
-    }
+    });
 }
 
 pub fn discard_rx_packet<T: MusbInstance>(index: usize, count: usize) {
-    let regs = T::regs();
-    // INDEX still selects the non-control endpoint whose RXCOUNT was read.
-    for _ in 0..count {
-        regs.fifo(index).read();
-    }
-    regs.rxcsrl().modify(|w| w.set_rx_pkt_rdy(false));
+    with_indexed_ep::<T, _>(index, |regs| {
+        for _ in 0..count {
+            regs.fifo(index).read();
+        }
+        regs.rxcsrl().modify(|w| w.set_rx_pkt_rdy(false));
+    });
 }
 
 #[allow(unused)]
 pub fn check_overrun<T: MusbInstance>() {
-    let regs = T::regs();
-
     for index in 1..ENDPOINTS.len() {
-        regs.index().write(|w| w.set_index(index as _));
-        if regs.txcsrl().read().under_run() {
-            regs.txcsrl().modify(|w| w.set_under_run(false));
+        let (underrun, overrun) = with_indexed_ep::<T, _>(index, |regs| {
+            let underrun = regs.txcsrl().read().under_run();
+            if underrun {
+                regs.txcsrl().modify(|w| w.set_under_run(false));
+            }
+            let overrun = regs.rxcsrl().read().over_run();
+            if overrun {
+                regs.rxcsrl().modify(|w| w.set_over_run(false));
+            }
+            (underrun, overrun)
+        });
+        if underrun {
             warn!("Underrun: ep {}", index);
         }
-        if regs.rxcsrl().read().over_run() {
-            regs.rxcsrl().modify(|w| w.set_over_run(false));
+        if overrun {
             warn!("Overrun: ep {}", index);
         }
     }

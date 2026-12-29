@@ -9,8 +9,9 @@ use embassy_usb_driver::{
     Direction, EndpointAddress, EndpointError, EndpointInfo, EndpointType, Event, Unsupported,
 };
 
-use crate::*;
+use crate::common_impl::with_indexed_ep;
 use crate::info::ENDPOINTS;
+use crate::*;
 
 mod endpoint;
 pub use endpoint::Endpoint;

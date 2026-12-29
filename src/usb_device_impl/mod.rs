@@ -22,7 +22,7 @@ use usb_device::bus::PollResult;
 use usb_device::{UsbDirection, UsbError};
 
 use crate::alloc_endpoint::{self, EndpointAllocError, EndpointConfig, EndpointData};
-use crate::common_impl;
+use crate::common_impl::{self, with_indexed_ep};
 use crate::{trace, warn};
 use crate::MusbInstance;
 use crate::info::ENDPOINTS;
@@ -143,71 +143,71 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
             index,
             self.control_state.get_state()
         );
-        let regs = T::regs();
-        regs.index().write(|w| w.set_index(index as _));
-
         if buf.len() > self.endpoints[index].ep_conf.tx_max_packet_size as usize {
             return Err(UsbError::BufferOverflow);
         }
-        let unready = if index == 0 {
-            regs.csr0l().read().tx_pkt_rdy()
-        } else {
-            regs.txcsrl().read().tx_pkt_rdy()
-        };
-        if unready {
-            return Err(UsbError::WouldBlock);
-        }
-
-        if buf.len() != 0 {
-            buf.into_iter()
-                .for_each(|b| regs.fifo(index).write(|w| w.set_data(*b)));
-        }
-
-        if index == 0 {
-            match self.control_state.get_state() {
-                ControlStateEnum::NodataPhase => {
-                    if buf.len() != 0 {
-                        panic!("NodataPhase, write buf.len() != 0");
-                    }
-                    trace!("NodataPhase, buf.len() = 0");
-                    self.control_state.set_state(ControlStateEnum::Idle);
-                    let flags = IRQ_EP_TX.load(Ordering::Acquire) | 1 as u16;
-                    IRQ_EP_TX.store(flags, Ordering::Release);
-                }
-                ControlStateEnum::DataIn => {
-                    regs.csr0l().modify(|w| w.set_tx_pkt_rdy(true));
-                    self.control_state.decrease_tx_len(buf.len() as u32);
-                    if self.control_state.get_tx_len() == 0 {
-                        regs.csr0l().modify(|w| w.set_data_end(true));
-                        self.control_state.set_state(ControlStateEnum::Idle);
-                        // trace!("WRITE END, tx_len = 0, buf.len() = {}", buf.len());
-                    } else if buf.len()
-                        < self.endpoints[0].ep_conf.tx_max_packet_size as usize
-                    {
-                        // Last Package. include ZLP
-                        regs.csr0l().modify(|w| w.set_data_end(true));
-                        self.control_state.set_state(ControlStateEnum::Idle);
-                        self.control_state.reset_tx_len();
-                        // trace!("WRITE END, buf.len() = {}", buf.len());
-                    }
-                }
-                ControlStateEnum::Idle => {
-                    if buf.len() != 0 {
-                        panic!("Idle, but write buf.len() != 0");
-                    }
-                    // In complete
-                    self.control_state.set_state(ControlStateEnum::Accepted);
-                }
-                _ => {
-                    panic!(
-                        "Writing, Invalid state: {:?}",
-                        self.control_state.get_state()
-                    );
-                }
+        with_indexed_ep::<T, _>(index, |regs| {
+            let unready = if index == 0 {
+                regs.csr0l().read().tx_pkt_rdy()
+            } else {
+                regs.txcsrl().read().tx_pkt_rdy()
+            };
+            if unready {
+                return Err(UsbError::WouldBlock);
             }
-        } else {
-            regs.txcsrl().modify(|w| w.set_tx_pkt_rdy(true));
-        }
+
+            if buf.len() != 0 {
+                buf.into_iter()
+                    .for_each(|b| regs.fifo(index).write(|w| w.set_data(*b)));
+            }
+
+            if index == 0 {
+                match self.control_state.get_state() {
+                    ControlStateEnum::NodataPhase => {
+                        if buf.len() != 0 {
+                            panic!("NodataPhase, write buf.len() != 0");
+                        }
+                        trace!("NodataPhase, buf.len() = 0");
+                        self.control_state.set_state(ControlStateEnum::Idle);
+                        let flags = IRQ_EP_TX.load(Ordering::Acquire) | 1 as u16;
+                        IRQ_EP_TX.store(flags, Ordering::Release);
+                    }
+                    ControlStateEnum::DataIn => {
+                        regs.csr0l().modify(|w| w.set_tx_pkt_rdy(true));
+                        self.control_state.decrease_tx_len(buf.len() as u32);
+                        if self.control_state.get_tx_len() == 0 {
+                            regs.csr0l().modify(|w| w.set_data_end(true));
+                            self.control_state.set_state(ControlStateEnum::Idle);
+                            // trace!("WRITE END, tx_len = 0, buf.len() = {}", buf.len());
+                        } else if buf.len()
+                            < self.endpoints[0].ep_conf.tx_max_packet_size as usize
+                        {
+                            // Last Package. include ZLP
+                            regs.csr0l().modify(|w| w.set_data_end(true));
+                            self.control_state.set_state(ControlStateEnum::Idle);
+                            self.control_state.reset_tx_len();
+                            // trace!("WRITE END, buf.len() = {}", buf.len());
+                        }
+                    }
+                    ControlStateEnum::Idle => {
+                        if buf.len() != 0 {
+                            panic!("Idle, but write buf.len() != 0");
+                        }
+                        // In complete
+                        self.control_state.set_state(ControlStateEnum::Accepted);
+                    }
+                    _ => {
+                        panic!(
+                            "Writing, Invalid state: {:?}",
+                            self.control_state.get_state()
+                        );
+                    }
+                }
+            } else {
+                regs.txcsrl().modify(|w| w.set_tx_pkt_rdy(true));
+            }
+            Ok(())
+        })?;
         trace!("WRITE OK");
         Ok(buf.len())
     }
@@ -220,81 +220,81 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
         let index = ep_addr.index();
         trace!("READ, buf.len() = {}, index = {}", buf.len(), index);
 
-        let regs = T::regs();
-        regs.index().write(|w| w.set_index(index as _));
-
-        let unready = if index == 0 {
-            !regs.csr0l().read().rx_pkt_rdy()
-        } else {
-            !regs.rxcsrl().read().rx_pkt_rdy()
-        };
-        if unready {
-            // trace!("unready");
-            return Err(UsbError::WouldBlock);
-        }
-
-        let read_count = if index == 0 {
-            regs.count0().read().count() as u16
-        } else {
-            regs.rxcount().read().count() as u16
-        };
-        if index != 0
-            && (read_count as usize > buf.len()
-                || read_count > self.endpoints[index].ep_conf.rx_max_packet_size)
-        {
-            common_impl::discard_rx_packet::<T>(index, read_count as usize);
-            return Err(UsbError::BufferOverflow);
-        }
-        buf.into_iter()
-            .take(read_count as _)
-            .for_each(|b| *b = regs.fifo(index).read().data());
-        if index == 0 {
-            regs.csr0l().modify(|w| w.set_serviced_rx_pkt_rdy(true));
-            match self.control_state.get_state() {
-                ControlStateEnum::Setup => {
-                    assert!(read_count == 8);
-                    let direction = buf[0] & 0x80;
-                    let w_length = buf[6] as u16 | (buf[7] as u16) << 8;
-                    if direction == 0 {
-                        // OUT
-                        if w_length == 0 {
-                            regs.csr0l().modify(|w| w.set_data_end(true));
-                            self.control_state.set_state(ControlStateEnum::NodataPhase);
-                        } else {
-                            self.control_state.set_state(ControlStateEnum::DataOut);
-                            // self.control_state.set_rx_len(w_length as _);
-                        }
-                    } else {
-                        // IN
-                        if w_length == 0 {
-                            regs.csr0l().modify(|w| w.set_data_end(true));
-                            self.control_state.set_state(ControlStateEnum::NodataPhase);
-                        } else {
-                            self.control_state.set_state(ControlStateEnum::DataIn);
-                            self.control_state.set_tx_len(w_length as _);
-                        }
-                    }
-                }
-                ControlStateEnum::DataOut => {
-                    if (read_count as u32)
-                        < self.endpoints[0].ep_conf.rx_max_packet_size as u32
-                    {
-                        // Last Package. include ZLP
-                        regs.csr0l().modify(|w| w.set_data_end(true));
-                        self.control_state.set_state(ControlStateEnum::Idle);
-                        trace!("READ END, buf.len() = {}", buf.len());
-                    }
-                }
-                _ => {
-                    panic!(
-                        "Unknown control state when reading: {:?}",
-                        self.control_state.get_state()
-                    );
-                }
+        let read_count = with_indexed_ep::<T, _>(index, |regs| {
+            let unready = if index == 0 {
+                !regs.csr0l().read().rx_pkt_rdy()
+            } else {
+                !regs.rxcsrl().read().rx_pkt_rdy()
+            };
+            if unready {
+                // trace!("unready");
+                return Err(UsbError::WouldBlock);
             }
-        } else {
-            regs.rxcsrl().modify(|w| w.set_rx_pkt_rdy(false));
-        }
+
+            let read_count = if index == 0 {
+                regs.count0().read().count() as u16
+            } else {
+                regs.rxcount().read().count() as u16
+            };
+            if index != 0
+                && (read_count as usize > buf.len()
+                    || read_count > self.endpoints[index].ep_conf.rx_max_packet_size)
+            {
+                common_impl::discard_rx_packet::<T>(index, read_count as usize);
+                return Err(UsbError::BufferOverflow);
+            }
+            buf.into_iter()
+                .take(read_count as _)
+                .for_each(|b| *b = regs.fifo(index).read().data());
+            if index == 0 {
+                regs.csr0l().modify(|w| w.set_serviced_rx_pkt_rdy(true));
+                match self.control_state.get_state() {
+                    ControlStateEnum::Setup => {
+                        assert!(read_count == 8);
+                        let direction = buf[0] & 0x80;
+                        let w_length = buf[6] as u16 | (buf[7] as u16) << 8;
+                        if direction == 0 {
+                            // OUT
+                            if w_length == 0 {
+                                regs.csr0l().modify(|w| w.set_data_end(true));
+                                self.control_state.set_state(ControlStateEnum::NodataPhase);
+                            } else {
+                                self.control_state.set_state(ControlStateEnum::DataOut);
+                                // self.control_state.set_rx_len(w_length as _);
+                            }
+                        } else {
+                            // IN
+                            if w_length == 0 {
+                                regs.csr0l().modify(|w| w.set_data_end(true));
+                                self.control_state.set_state(ControlStateEnum::NodataPhase);
+                            } else {
+                                self.control_state.set_state(ControlStateEnum::DataIn);
+                                self.control_state.set_tx_len(w_length as _);
+                            }
+                        }
+                    }
+                    ControlStateEnum::DataOut => {
+                        if (read_count as u32)
+                            < self.endpoints[0].ep_conf.rx_max_packet_size as u32
+                        {
+                            // Last Package. include ZLP
+                            regs.csr0l().modify(|w| w.set_data_end(true));
+                            self.control_state.set_state(ControlStateEnum::Idle);
+                            trace!("READ END, buf.len() = {}", buf.len());
+                        }
+                    }
+                    _ => {
+                        panic!(
+                            "Unknown control state when reading: {:?}",
+                            self.control_state.get_state()
+                        );
+                    }
+                }
+            } else {
+                regs.rxcsrl().modify(|w| w.set_rx_pkt_rdy(false));
+            }
+            Ok(read_count)
+        })?;
 
         trace!("READ OK, rx_len = {}", read_count);
 
@@ -327,7 +327,6 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
     fn resume(&self) {}
 
     fn poll(&self) -> PollResult {
-        let regs = T::regs();
         let mut setup = false;
 
         common_impl::check_overrun::<T>();
@@ -346,80 +345,81 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
         }
 
         if IRQ_EP0.load(Ordering::Acquire) {
-            regs.index().write(|w| w.set_index(0));
-            let rx_pkt_rdy = regs.csr0l().read().rx_pkt_rdy();
-            let tx_pkt_rdy = regs.csr0l().read().tx_pkt_rdy();
+            with_indexed_ep::<T, _>(0, |regs| {
+                let rx_pkt_rdy = regs.csr0l().read().rx_pkt_rdy();
+                let tx_pkt_rdy = regs.csr0l().read().tx_pkt_rdy();
 
-            match (rx_pkt_rdy, tx_pkt_rdy) {
-                (false, false) => {
-                    IRQ_EP0.store(false, Ordering::Release);
-                    match self.control_state.get_state() {
-                        ControlStateEnum::DataIn => {
-                            // interrupt generated due to a packet has been transmitted
-                            let flags = IRQ_EP_TX.load(Ordering::Acquire) | 1u16;
-                            IRQ_EP_TX.store(flags, Ordering::Release);
+                match (rx_pkt_rdy, tx_pkt_rdy) {
+                    (false, false) => {
+                        IRQ_EP0.store(false, Ordering::Release);
+                        match self.control_state.get_state() {
+                            ControlStateEnum::DataIn => {
+                                // interrupt generated due to a packet has been transmitted
+                                let flags = IRQ_EP_TX.load(Ordering::Acquire) | 1u16;
+                                IRQ_EP_TX.store(flags, Ordering::Release);
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
-                }
-                (true, _) => {
-                    IRQ_EP0.store(false, Ordering::Release);
-                    let count = regs.count0().read().count();
+                    (true, _) => {
+                        IRQ_EP0.store(false, Ordering::Release);
+                        let count = regs.count0().read().count();
 
-                    match self.control_state.get_state() {
-                        ControlStateEnum::Idle => match count {
-                            8 => {
-                                self.control_state.set_state(ControlStateEnum::Setup);
-                                regs.csr0l().modify(|w| w.set_serviced_setup_end(true));
-                                setup = true;
+                        match self.control_state.get_state() {
+                            ControlStateEnum::Idle => match count {
+                                8 => {
+                                    self.control_state.set_state(ControlStateEnum::Setup);
+                                    regs.csr0l().modify(|w| w.set_serviced_setup_end(true));
+                                    setup = true;
+                                }
+                                _ => {
+                                    warn!("setup packet not 8 bytes long, count = {}", count);
+                                }
+                            },
+                            ControlStateEnum::DataOut => {
+                                let flags = IRQ_EP_RX.load(Ordering::Acquire) | 1u16;
+                                IRQ_EP_RX.store(flags, Ordering::Release);
+                            }
+                            ControlStateEnum::Accepted => {}
+                            ControlStateEnum::DataIn => {
+                                if regs.csr0l().read().setup_end() {
+                                    warn!("setup end, count = {}", count);
+                                    regs.csr0l().modify(|w| w.set_serviced_setup_end(true));
+                                    self.control_state.set_state(ControlStateEnum::Idle);
+                                    self.control_state.reset_tx_len();
+
+                                    match count {
+                                        8 => {
+                                            self.control_state.set_state(ControlStateEnum::Setup);
+                                            setup = true;
+                                        }
+                                        _ => {
+                                            warn!("setup packet not 8 bytes long, count = {}", count);
+                                        }
+                                    }
+                                } else {
+                                    warn!(
+                                        "Unknown control state when reading: {:?}",
+                                        self.control_state.get_state()
+                                    );
+                                }
                             }
                             _ => {
-                                warn!("setup packet not 8 bytes long, count = {}", count);
-                            }
-                        },
-                        ControlStateEnum::DataOut => {
-                            let flags = IRQ_EP_RX.load(Ordering::Acquire) | 1u16;
-                            IRQ_EP_RX.store(flags, Ordering::Release);
-                        }
-                        ControlStateEnum::Accepted => {}
-                        ControlStateEnum::DataIn => {
-                            if regs.csr0l().read().setup_end() {
-                                warn!("setup end, count = {}", count);
-                                regs.csr0l().modify(|w| w.set_serviced_setup_end(true));
-                                self.control_state.set_state(ControlStateEnum::Idle);
-                                self.control_state.reset_tx_len();
-
-                                match count {
-                                    8 => {
-                                        self.control_state.set_state(ControlStateEnum::Setup);
-                                        setup = true;
-                                    }
-                                    _ => {
-                                        warn!("setup packet not 8 bytes long, count = {}", count);
-                                    }
-                                }
-                            } else {
                                 warn!(
                                     "Unknown control state when reading: {:?}",
                                     self.control_state.get_state()
                                 );
                             }
                         }
-                        _ => {
-                            warn!(
-                                "Unknown control state when reading: {:?}",
-                                self.control_state.get_state()
-                            );
-                        }
+                    }
+                    (false, true) => {
+                        IRQ_EP0.store(false, Ordering::Release);
+
+                        // let flags = IRQ_EP_TX.load(Ordering::Acquire) | 1u16;
+                        // IRQ_EP_TX.store(flags, Ordering::Release);
                     }
                 }
-                (false, true) => {
-                    IRQ_EP0.store(false, Ordering::Release);
-
-                    // let flags = IRQ_EP_TX.load(Ordering::Acquire) | 1u16;
-                    // IRQ_EP_TX.store(flags, Ordering::Release);
-                }
-            }
+            });
         }
 
         if self.control_state.get_state() == ControlStateEnum::Accepted {
@@ -439,12 +439,13 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
 
         let rx_flags = IRQ_EP_RX.load(Ordering::Acquire);
         for index in BitIter(rx_flags) {
-            regs.index().write(|w| w.set_index(index as _));
-            let rdy = if index == 0 {
-                regs.csr0l().read().rx_pkt_rdy()
-            } else {
-                regs.rxcsrl().read().rx_pkt_rdy()
-            };
+            let rdy = with_indexed_ep::<T, _>(index as usize, |regs| {
+                if index == 0 {
+                    regs.csr0l().read().rx_pkt_rdy()
+                } else {
+                    regs.rxcsrl().read().rx_pkt_rdy()
+                }
+            });
             // clean flags after packet was read, rx_pkt_rdy == false
             if !rdy {
                 IRQ_EP_RX.store(rx_flags & !((1 << index) as u16), Ordering::SeqCst);
