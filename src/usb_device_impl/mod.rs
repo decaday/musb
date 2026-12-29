@@ -74,6 +74,9 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
         max_packet_size: u16,
         _interval: u8,
     ) -> usb_device::Result<usb_device::endpoint::EndpointAddress> {
+        if ep_addr.is_some_and(|addr| addr.direction() != ep_dir) {
+            return Err(UsbError::InvalidEndpoint);
+        }
         let index = ep_addr.map(|addr| addr.index() as u8);
         let ep_type = match ep_type {
             usb_device::endpoint::EndpointType::Bulk => EndpointType::Bulk,
@@ -143,9 +146,9 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
         let regs = T::regs();
         regs.index().write(|w| w.set_index(index as _));
 
-        // if buf.len() > self.endpoints[index].ep_conf.tx_max_packet_size as usize {
-        //     return Err(UsbError::BufferOverflow);
-        // }
+        if buf.len() > self.endpoints[index].ep_conf.tx_max_packet_size as usize {
+            return Err(UsbError::BufferOverflow);
+        }
         let unready = if index == 0 {
             regs.csr0l().read().tx_pkt_rdy()
         } else {

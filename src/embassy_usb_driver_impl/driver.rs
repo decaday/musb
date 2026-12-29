@@ -1,7 +1,6 @@
 use super::*;
 use crate::alloc_endpoint::{self, EndpointConfig, EndpointData};
 use crate::info::ENDPOINTS;
-use crate::assert_eq;
 
 /// MUSB driver.
 pub struct MusbDriver<'d, T: MusbInstance> {
@@ -54,6 +53,19 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
         max_packet_size: u16,
         interval_ms: u8,
     ) -> Result<Endpoint<'d, T, D>, driver::EndpointAllocError> {
+        if ep_type == EndpointType::Control {
+            return Err(driver::EndpointAllocError);
+        }
+        self.alloc_endpoint_inner(ep_type, ep_addr, max_packet_size, interval_ms)
+    }
+
+    fn alloc_endpoint_inner<D: Dir>(
+        &mut self,
+        ep_type: EndpointType,
+        ep_addr: Option<EndpointAddress>,
+        max_packet_size: u16,
+        interval_ms: u8,
+    ) -> Result<Endpoint<'d, T, D>, driver::EndpointAllocError> {
         trace!(
             "musb/alloc_ep: allocating type={:?} mps={:?} interval_ms={}, dir={:?}",
             ep_type,
@@ -62,8 +74,8 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
             D::dir()
         );
 
-        if let Some(addr) = ep_addr {
-            assert_eq!(addr.direction(), D::dir(), "Wrong addr.direction");
+        if ep_addr.is_some_and(|addr| addr.direction() != D::dir()) {
+            return Err(driver::EndpointAllocError);
         }
 
         let index = alloc_endpoint::alloc_endpoint(
@@ -92,10 +104,10 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
         control_max_packet_size: u16,
     ) -> (crate::Bus<'d, T>, crate::ControlPipe<'d, T>) {
         let ep_out = self
-            .alloc_endpoint(EndpointType::Control, Some(0x00.into()), control_max_packet_size, 0)
+            .alloc_endpoint_inner(EndpointType::Control, Some(0x00.into()), control_max_packet_size, 0)
             .unwrap();
         let ep_in = self
-            .alloc_endpoint(EndpointType::Control, Some(0x80.into()), control_max_packet_size, 0)
+            .alloc_endpoint_inner(EndpointType::Control, Some(0x80.into()), control_max_packet_size, 0)
             .unwrap();
 
         trace!("musb driver: start");
