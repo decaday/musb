@@ -1,21 +1,15 @@
 use super::*;
-use crate::alloc_endpoint::{self, EndpointConfig, EndpointData};
-use crate::info::ENDPOINTS;
+use crate::alloc_endpoint::EndpointAllocator;
 
 /// MUSB driver.
 pub struct MusbDriver<'d, T: MusbInstance> {
     phantom: PhantomData<&'d mut T>,
-    alloc: [EndpointData; ENDPOINTS.len()],
-    #[cfg(not(musb_fixed_fifo))]
-    next_fifo_addr_8bytes: u16,
+    ep_allocator: EndpointAllocator,
 }
 
 impl<'d, T: MusbInstance> MusbDriver<'d, T> {
     /// Create a new USB driver.
     pub fn new() -> Self {
-        #[cfg(not(musb_fixed_fifo))]
-        let next_fifo_addr_8bytes = 8; // Start after EP0's 64 bytes
-        
         let regs = T::regs();
         regs.index().write(|w| w.set_index(0));
 
@@ -24,25 +18,7 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
 
         Self {
             phantom: PhantomData,
-            alloc: [EndpointData {
-                ep_conf: EndpointConfig {
-                    ep_type: EndpointType::Bulk,
-                    tx_max_packet_size: 0,
-                    rx_max_packet_size: 0,
-                    #[cfg(not(musb_fixed_fifo))]
-                    tx_fifo_size_bits: 0,
-                    #[cfg(not(musb_fixed_fifo))]
-                    rx_fifo_size_bits: 0,
-                    #[cfg(not(musb_fixed_fifo))]
-                    tx_fifo_addr_8bytes: 0,
-                    #[cfg(not(musb_fixed_fifo))]
-                    rx_fifo_addr_8bytes: 0,
-                },
-                used_tx: false,
-                used_rx: false,
-            }; ENDPOINTS.len()],
-            #[cfg(not(musb_fixed_fifo))]
-            next_fifo_addr_8bytes,
+            ep_allocator: EndpointAllocator::new(),
         }
     }
 
@@ -78,20 +54,16 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
             return Err(driver::EndpointAllocError);
         }
 
-        let index = alloc_endpoint::alloc_endpoint(
-            &mut self.alloc,
-            #[cfg(not(musb_fixed_fifo))] &mut self.next_fifo_addr_8bytes,
-            ep_type,
-            ep_addr.map(|addr| addr.index() as u8),
-            D::dir(),
-            max_packet_size,
-        )
-        .map_err(|_| driver::EndpointAllocError)?;
+        let requested = ep_addr.map(|addr| addr.index());
+        let index = self
+            .ep_allocator
+            .allocate(ep_type, requested, D::dir(), max_packet_size)
+            .map_err(|_| driver::EndpointAllocError)?;
 
         Ok(Endpoint {
             _phantom: PhantomData,
             info: EndpointInfo {
-                addr: EndpointAddress::from_parts(index as usize, D::dir()),
+                addr: EndpointAddress::from_parts(index, D::dir()),
                 ep_type,
                 max_packet_size,
                 interval_ms,
@@ -112,28 +84,10 @@ impl<'d, T: MusbInstance> MusbDriver<'d, T> {
 
         trace!("musb driver: start");
 
-        let mut ep_confs = [EndpointConfig {
-            ep_type: EndpointType::Bulk,
-            tx_max_packet_size: 0,
-            rx_max_packet_size: 0,
-            #[cfg(not(musb_fixed_fifo))]
-            tx_fifo_size_bits: 0,
-            #[cfg(not(musb_fixed_fifo))]
-            rx_fifo_size_bits: 0,
-            #[cfg(not(musb_fixed_fifo))]
-            tx_fifo_addr_8bytes: 0,
-            #[cfg(not(musb_fixed_fifo))]
-            rx_fifo_addr_8bytes: 0,
-        }; ENDPOINTS.len()];
-
-        for i in 0..ENDPOINTS.len() {
-            ep_confs[i] = self.alloc[i].ep_conf;
-        }
-
         (
             Bus {
                 phantom: PhantomData,
-                ep_confs,
+                ep_allocator: self.ep_allocator,
                 inited: false,
             },
             ControlPipe {

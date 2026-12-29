@@ -1,13 +1,13 @@
 use super::*;
 
-use crate::alloc_endpoint::EndpointConfig;
+use crate::alloc_endpoint::EndpointAllocator;
 use crate::common_impl;
 use crate::info::ENDPOINTS;
 
 /// USB bus.
 pub struct Bus<'d, T: MusbInstance> {
     pub(super) phantom: PhantomData<&'d mut T>,
-    pub(super) ep_confs: [EndpointConfig; ENDPOINTS.len()],
+    pub(super) ep_allocator: EndpointAllocator,
     pub(super) inited: bool,
 }
 
@@ -112,11 +112,14 @@ impl<'d, T: MusbInstance> driver::Bus for Bus<'d, T> {
         trace!("musb/bus/set_enabled: {:x} {}", ep_addr, enabled);
         let index = ep_addr.index();
         let dir = ep_addr.direction();
+        let Some(config) = self.ep_allocator.config(index, dir) else {
+            return;
+        };
 
         if enabled {
             match dir {
-                Direction::In => common_impl::ep_tx_enable::<T>(index as _, &self.ep_confs[index]),
-                Direction::Out => common_impl::ep_rx_enable::<T>(index as _, &self.ep_confs[index]),
+                Direction::In => common_impl::ep_tx_enable::<T>(index as _, config),
+                Direction::Out => common_impl::ep_rx_enable::<T>(index as _, config),
             }
         }
 

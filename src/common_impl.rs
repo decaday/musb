@@ -90,18 +90,18 @@ pub fn ep_tx_is_stalled<T: MusbInstance>(index: u8) -> bool {
 pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
     #[cfg(not(musb_fixed_fifo))]
     trace!(
-        "musb/ep_enable: Enabling TX endpoint {}: max_packet_size={}, fifo_size_bits={}, fifo_addr_8bytes={}, ep_type={:?}",
+        "musb/ep_enable: Enabling TX endpoint {}: max_packet_size={}, fifo_size_code={}, fifo_addr_8bytes={}, ep_type={:?}",
         index,
-        config.tx_max_packet_size,
-        config.tx_fifo_size_bits,
-        config.tx_fifo_addr_8bytes,
+        config.max_packet_size,
+        config.fifo_size_code,
+        config.fifo_addr_8bytes,
         config.ep_type
     );
     #[cfg(musb_fixed_fifo)]
     trace!(
         "musb/ep_enable: Enabling TX endpoint {}: max_packet_size={}, ep_type={:?}",
         index,
-        config.tx_max_packet_size,
+        config.max_packet_size,
         config.ep_type
     );
 
@@ -133,30 +133,29 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         #[cfg(not(musb_fixed_fifo))]
         {
             T::regs().tx_fifo_sz().write(|w| {
-                let size_code = (config.tx_fifo_size_bits - 3) as u8;
-                w.set_sz(size_code);
+                w.set_sz(config.fifo_size_code);
                 w.set_dpb(false);
             });
-            T::regs().tx_fifo_add().write(|w| w.set_add(config.tx_fifo_addr_8bytes));
+            T::regs().tx_fifo_add().write(|w| w.set_add(config.fifo_addr_8bytes));
         }
 
         cfg_if::cfg_if! {
             if #[cfg(musbfsfc)] {
-                if config.tx_max_packet_size % 8 != 0 {
+                if config.max_packet_size % 8 != 0 {
                     warn!("MUSBFSFC TX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
-                        ((config.tx_max_packet_size + 7) / 8) * 8
+                        ((config.max_packet_size + 7) / 8) * 8
                     );
                 }
 
                 // MUSBFSFC encodes MAXP in units of 8 bytes.
                 T::regs()
                     .txmaxp()
-                    .write(|w| w.set_maxp(((config.tx_max_packet_size + 7) / 8) as _));
+                    .write(|w| w.set_maxp(((config.max_packet_size + 7) / 8) as _));
             } else {
                 // The std layout encodes MAXP in bytes.
                 T::regs()
                     .txmaxp()
-                    .write(|w| w.set_maxp(config.tx_max_packet_size));
+                    .write(|w| w.set_maxp(config.max_packet_size));
             }
         }
 
@@ -180,18 +179,18 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
 pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
     #[cfg(not(musb_fixed_fifo))]
     trace!(
-        "musb/ep_enable: Enabling RX endpoint {}: max_packet_size={}, fifo_size_bits={}, fifo_addr_8bytes={}, ep_type={:?}",
+        "musb/ep_enable: Enabling RX endpoint {}: max_packet_size={}, fifo_size_code={}, fifo_addr_8bytes={}, ep_type={:?}",
         index,
-        config.rx_max_packet_size,
-        config.rx_fifo_size_bits,
-        config.rx_fifo_addr_8bytes,
+        config.max_packet_size,
+        config.fifo_size_code,
+        config.fifo_addr_8bytes,
         config.ep_type
     );
     #[cfg(musb_fixed_fifo)]
     trace!(
         "musb/ep_enable: Enabling RX endpoint {}: max_packet_size={}, ep_type={:?}",
         index,
-        config.rx_max_packet_size,
+        config.max_packet_size,
         config.ep_type
     );
 
@@ -221,28 +220,27 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         #[cfg(not(musb_fixed_fifo))]
         {
             T::regs().rx_fifo_sz().write(|w| {
-                let size_code = (config.rx_fifo_size_bits - 3) as u8;
-                w.set_sz(size_code);
+                w.set_sz(config.fifo_size_code);
                 w.set_dpb(false);
             });
-            T::regs().rx_fifo_add().write(|w| w.set_add(config.rx_fifo_addr_8bytes));
+            T::regs().rx_fifo_add().write(|w| w.set_add(config.fifo_addr_8bytes));
         }
     
         cfg_if::cfg_if! {
             if #[cfg(musbfsfc)] {
-                if config.rx_max_packet_size % 8 != 0 {
+                if config.max_packet_size % 8 != 0 {
                     warn!("MUSBFSFC RX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
-                        ((config.rx_max_packet_size + 7) / 8) * 8
+                        ((config.max_packet_size + 7) / 8) * 8
                     );
                 }
                 // MUSBFSFC encodes MAXP in units of 8 bytes.
                 T::regs()
                     .rxmaxp()
-                    .write(|w| w.set_maxp(((config.rx_max_packet_size + 7) / 8) as _));
+                    .write(|w| w.set_maxp(((config.max_packet_size + 7) / 8) as _));
             } else {
                 T::regs()
                     .rxmaxp()
-                    .write(|w| w.set_maxp(config.rx_max_packet_size));
+                    .write(|w| w.set_maxp(config.max_packet_size));
             }
         }
 
