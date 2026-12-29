@@ -110,45 +110,26 @@ impl<'d, T: MusbInstance> driver::Bus for Bus<'d, T> {
 
     fn endpoint_set_enabled(&mut self, ep_addr: EndpointAddress, enabled: bool) {
         trace!("musb/bus/set_enabled: {:x} {}", ep_addr, enabled);
-        let ep_index = ep_addr.index();
+        let index = ep_addr.index();
+        let dir = ep_addr.direction();
 
         if enabled {
-            T::regs().index().write(|w| w.set_index(ep_index as u8));
-            match ep_addr.direction() {
-                Direction::Out => {
-                    common_impl::ep_rx_enable::<T>(ep_index as _, &self.ep_confs[ep_index]);
-
-                    let flags = EP_RX_ENABLED.load(Ordering::Acquire) | (1 << ep_index) as u16;
-                    EP_RX_ENABLED.store(flags, Ordering::Release);
-                    // Wake for `Endpoint::wait_enabled()`
-                    EP_RX_WAKERS[ep_index].wake();
-                }
-                Direction::In => {
-                    common_impl::ep_tx_enable::<T>(ep_index as _, &self.ep_confs[ep_index]);
-
-                    let flags = EP_TX_ENABLED.load(Ordering::Acquire) | (1 << ep_index) as u16;
-                    EP_TX_ENABLED.store(flags, Ordering::Release);
-                    // Wake for `Endpoint::wait_enabled()`
-                    EP_TX_WAKERS[ep_index].wake();
-                }
-            }
-        } else {
-            // py32 official CherryUsb port does nothing when disable an endpoint
-            match ep_addr.direction() {
-                Direction::Out => {
-                    let flags = EP_RX_ENABLED.load(Ordering::Acquire) & !((1 << ep_index) as u16);
-                    EP_RX_ENABLED.store(flags, Ordering::Release);
-                    // Wake a pending `read()` so it returns `Disabled`
-                    EP_RX_WAKERS[ep_index].wake();
-                }
-                Direction::In => {
-                    let flags = EP_TX_ENABLED.load(Ordering::Acquire) & !((1 << ep_index) as u16);
-                    EP_TX_ENABLED.store(flags, Ordering::Release);
-                    // Wake a pending `write()` so it returns `Disabled`
-                    EP_TX_WAKERS[ep_index].wake();
-                }
+            match dir {
+                Direction::In => common_impl::ep_tx_enable::<T>(index as _, &self.ep_confs[index]),
+                Direction::Out => common_impl::ep_rx_enable::<T>(index as _, &self.ep_confs[index]),
             }
         }
+
+        let (mask, waker) = match dir {
+            Direction::In => (&EP_TX_ENABLED, &EP_TX_WAKERS[index]),
+            Direction::Out => (&EP_RX_ENABLED, &EP_RX_WAKERS[index]),
+        };
+        let bit = 1 << index;
+        let flags = mask.load(Ordering::Acquire);
+        let flags = if enabled { flags | bit } else { flags & !bit };
+        mask.store(flags, Ordering::Release);
+        // Wake wait_enabled() on enable and pending transfers on disable.
+        waker.wake();
     }
 
     async fn enable(&mut self) {
