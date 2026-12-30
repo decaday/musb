@@ -41,7 +41,7 @@ impl<'d, T: MusbInstance> driver::ControlPipe for ControlPipe<'d, T> {
                 let count = regs.count0().read().count();
                 if count != 8 {
                     // Drop the packet and stall, or RxPktRdy stays set and this loops forever
-                    regs.csr0l().modify(|w| {
+                    regs.csr0l().write(|w| {
                         w.set_serviced_rx_pkt_rdy(true);
                         w.set_send_stall(true);
                     });
@@ -53,7 +53,7 @@ impl<'d, T: MusbInstance> driver::ControlPipe for ControlPipe<'d, T> {
                 (&mut buf)
                     .into_iter()
                     .for_each(|b| *b = regs.fifo(0).read().data());
-                regs.csr0l().modify(|w| w.set_serviced_rx_pkt_rdy(true));
+                regs.csr0l().write(|w| w.set_serviced_rx_pkt_rdy(true));
                 Ok(buf)
             });
 
@@ -110,7 +110,7 @@ impl<'d, T: MusbInstance> driver::ControlPipe for ControlPipe<'d, T> {
             buf.into_iter()
                 .take(read_count as _)
                 .for_each(|b| *b = regs.fifo(0).read().data());
-            regs.csr0l().modify(|w| {
+            regs.csr0l().write(|w| {
                 w.set_serviced_rx_pkt_rdy(true);
                 if last {
                     w.set_data_end(true);
@@ -150,7 +150,7 @@ impl<'d, T: MusbInstance> driver::ControlPipe for ControlPipe<'d, T> {
                 } else {
                     data.into_iter()
                         .for_each(|b| regs.fifo(0).write(|w| w.set_data(*b)));
-                    regs.csr0l().modify(|w| {
+                    regs.csr0l().write(|w| {
                         w.set_tx_pkt_rdy(true);
                         if last {
                             w.set_data_end(true);
@@ -168,7 +168,7 @@ impl<'d, T: MusbInstance> driver::ControlPipe for ControlPipe<'d, T> {
 
         // Set `DataEnd` bit to indicate that no more data is expected
         with_indexed_ep::<T, _>(0, |regs| {
-            regs.csr0l().modify(|w| w.set_data_end(true));
+            regs.csr0l().write(|w| w.set_data_end(true));
         });
 
         // musb Programming Guide 21.1.2. WRITE REQUESTS
@@ -181,7 +181,7 @@ impl<'d, T: MusbInstance> driver::ControlPipe for ControlPipe<'d, T> {
         trace!("musb/control_pipe: reject");
 
         with_indexed_ep::<T, _>(0, |regs| {
-            regs.csr0l().modify(|w| {
+            regs.csr0l().write(|w| {
                 w.set_send_stall(true);
                 w.set_serviced_rx_pkt_rdy(true);
             });
@@ -204,7 +204,7 @@ impl<'d, T: MusbInstance> driver::ControlPipe for ControlPipe<'d, T> {
             with_indexed_ep::<T, _>(0, |regs| {
                 let setup_end = regs.csr0l().read().setup_end();
                 if setup_end {
-                    regs.csr0l().modify(|w| w.set_serviced_setup_end(true));
+                    regs.csr0l().write(|w| w.set_serviced_setup_end(true));
                     Poll::Ready(true)
                 } else {
                     Poll::Pending

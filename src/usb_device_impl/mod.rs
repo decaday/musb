@@ -173,21 +173,26 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                         IRQ_EP_TX.store(flags, Ordering::Release);
                     }
                     ControlStateEnum::DataIn => {
-                        regs.csr0l().modify(|w| w.set_tx_pkt_rdy(true));
                         self.control_state.decrease_tx_len(buf.len() as u32);
-                        if self.control_state.get_tx_len() == 0 {
-                            regs.csr0l().modify(|w| w.set_data_end(true));
+                        let last = if self.control_state.get_tx_len() == 0 {
                             self.control_state.set_state(ControlStateEnum::Idle);
                             // trace!("WRITE END, tx_len = 0, buf.len() = {}", buf.len());
+                            true
                         } else if buf.len()
                             < self.endpoints[0].ep_conf.tx_max_packet_size as usize
                         {
                             // Last Package. include ZLP
-                            regs.csr0l().modify(|w| w.set_data_end(true));
                             self.control_state.set_state(ControlStateEnum::Idle);
                             self.control_state.reset_tx_len();
                             // trace!("WRITE END, buf.len() = {}", buf.len());
-                        }
+                            true
+                        } else {
+                            false
+                        };
+                        regs.csr0l().write(|w| {
+                            w.set_tx_pkt_rdy(true);
+                            w.set_data_end(last);
+                        });
                     }
                     ControlStateEnum::Idle => {
                         if buf.len() != 0 {
@@ -247,7 +252,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                 .take(read_count as _)
                 .for_each(|b| *b = regs.fifo(index).read().data());
             if index == 0 {
-                regs.csr0l().modify(|w| w.set_serviced_rx_pkt_rdy(true));
+                let mut data_end = false;
                 match self.control_state.get_state() {
                     ControlStateEnum::Setup => {
                         assert!(read_count == 8);
@@ -256,7 +261,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                         if direction == 0 {
                             // OUT
                             if w_length == 0 {
-                                regs.csr0l().modify(|w| w.set_data_end(true));
+                                data_end = true;
                                 self.control_state.set_state(ControlStateEnum::NodataPhase);
                             } else {
                                 self.control_state.set_state(ControlStateEnum::DataOut);
@@ -265,7 +270,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                         } else {
                             // IN
                             if w_length == 0 {
-                                regs.csr0l().modify(|w| w.set_data_end(true));
+                                data_end = true;
                                 self.control_state.set_state(ControlStateEnum::NodataPhase);
                             } else {
                                 self.control_state.set_state(ControlStateEnum::DataIn);
@@ -278,7 +283,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                             < self.endpoints[0].ep_conf.rx_max_packet_size as u32
                         {
                             // Last Package. include ZLP
-                            regs.csr0l().modify(|w| w.set_data_end(true));
+                            data_end = true;
                             self.control_state.set_state(ControlStateEnum::Idle);
                             trace!("READ END, buf.len() = {}", buf.len());
                         }
@@ -290,6 +295,10 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                         );
                     }
                 }
+                regs.csr0l().write(|w| {
+                    w.set_serviced_rx_pkt_rdy(true);
+                    w.set_data_end(data_end);
+                });
             } else {
                 regs.rxcsrl().modify(|w| w.set_rx_pkt_rdy(false));
             }
@@ -369,7 +378,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                             ControlStateEnum::Idle => match count {
                                 8 => {
                                     self.control_state.set_state(ControlStateEnum::Setup);
-                                    regs.csr0l().modify(|w| w.set_serviced_setup_end(true));
+                                    regs.csr0l().write(|w| w.set_serviced_setup_end(true));
                                     setup = true;
                                 }
                                 _ => {
@@ -384,7 +393,7 @@ impl<T: MusbInstance> usb_device::bus::UsbBus for UsbdBus<T> {
                             ControlStateEnum::DataIn => {
                                 if regs.csr0l().read().setup_end() {
                                     warn!("setup end, count = {}", count);
-                                    regs.csr0l().modify(|w| w.set_serviced_setup_end(true));
+                                    regs.csr0l().write(|w| w.set_serviced_setup_end(true));
                                     self.control_state.set_state(ControlStateEnum::Idle);
                                     self.control_state.reset_tx_len();
 

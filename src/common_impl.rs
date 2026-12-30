@@ -98,6 +98,27 @@ pub fn ep_tx_is_stalled<T: MusbInstance>(index: u8) -> bool {
     })
 }
 
+#[inline]
+fn ep0_enable<T: MusbInstance>() {
+    with_indexed_ep::<T, _>(0, |regs| {
+        // EP0 uses the TX interrupt for both directions.
+        regs.intrtxe().modify(|w| w.set_ep_txe(0, true));
+        #[cfg(not(musbfsfc))]
+        {
+            // FlushFIFO requires a ready packet and clears its ready bit (guide §3.3.2).
+            let csr0 = regs.csr0l().read();
+            if csr0.tx_pkt_rdy() || csr0.rx_pkt_rdy() {
+                regs.csr0h().write(|w| w.set_flush_fifo(true));
+            }
+        }
+        regs.csr0l().write(|w| {
+            #[cfg(musbfsfc)]
+            w.set_serviced_rx_pkt_rdy(true);
+            w.set_serviced_setup_end(true);
+        });
+    });
+}
+
 pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
     #[cfg(not(musb_fixed_fifo))]
     trace!(
@@ -116,72 +137,61 @@ pub fn ep_tx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         config.ep_type
     );
 
+    if index == 0 {
+        return ep0_enable::<T>();
+    }
+
     with_indexed_ep::<T, _>(index as usize, |regs| {
-        if index == 0 {
-            regs.intrtxe().modify(|w| w.set_ep_txe(0, true));
-            regs.csr0l().modify(|w| {
-                w.set_serviced_rx_pkt_rdy(true);
-                w.set_serviced_setup_end(true);
-            });
-            #[cfg(not(musbfsfc))]
-            regs.csr0h().modify(|w| {
-                w.set_flush_fifo(true);
-            });
-        } else {
-            regs.intrtxe().modify(|w| w.set_ep_txe(index as _, true));
-        }
+        regs.intrtxe().modify(|w| w.set_ep_txe(index as _, true));
 
         // T::regs().txcsrh().write(|w| {
         //     w.set_auto_set(true);
         // });
 
-        // TODO: DMA
+        // This logic is only compiled when we are NOT using fixed FIFOs.
+        #[cfg(not(musb_fixed_fifo))]
+        {
+            regs.tx_fifo_sz().write(|w| {
+                let size_code = (config.tx_fifo_size_bits - 3) as u8;
+                w.set_sz(size_code);
+                w.set_dpb(false);
+            });
+            regs.tx_fifo_add()
+                .write(|w| w.set_add(config.tx_fifo_addr_8bytes));
+        }
 
-        if index != 0 {
-            // This logic is only compiled when we are NOT using fixed FIFOs.
-            #[cfg(not(musb_fixed_fifo))]
-            {
-                regs.tx_fifo_sz().write(|w| {
-                    let size_code = (config.tx_fifo_size_bits - 3) as u8;
-                    w.set_sz(size_code);
-                    w.set_dpb(false);
-                });
-                regs.tx_fifo_add()
-                    .write(|w| w.set_add(config.tx_fifo_addr_8bytes));
-            }
-
-            cfg_if::cfg_if! {
-                if #[cfg(musbfsfc)] {
-                    if config.tx_max_packet_size % 8 != 0 {
-                        warn!("MUSBFSFC TX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
-                            ((config.tx_max_packet_size + 7) / 8) * 8
-                        );
-                    }
-
-                    // MUSBFSFC encodes MAXP in units of 8 bytes.
-                    regs.txmaxp()
-                        .write(|w| w.set_maxp(((config.tx_max_packet_size + 7) / 8) as _));
-                } else {
-                    // The std layout encodes MAXP in bytes.
-                    regs.txmaxp()
-                        .write(|w| w.set_maxp(config.tx_max_packet_size));
+        cfg_if::cfg_if! {
+            if #[cfg(musbfsfc)] {
+                if config.tx_max_packet_size % 8 != 0 {
+                    warn!("MUSBFSFC TX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
+                        ((config.tx_max_packet_size + 7) / 8) * 8
+                    );
                 }
+
+                // MUSBFSFC encodes MAXP in units of 8 bytes.
+                regs.txmaxp()
+                    .write(|w| w.set_maxp(((config.tx_max_packet_size + 7) / 8) as _));
+            } else {
+                // The std layout encodes MAXP in bytes.
+                regs.txmaxp()
+                    .write(|w| w.set_maxp(config.tx_max_packet_size));
             }
+        }
 
-            regs.txcsrl().write(|w| {
-                w.set_clr_data_tog(true);
-            });
+        regs.txcsrl().write(|w| {
+            w.set_clr_data_tog(true);
+        });
 
-            regs.txcsrh().modify(|w| {
-                w.set_iso(config.ep_type == EndpointType::Isochronous);
-                #[cfg(musb_shared_fifo)]
-                w.set_mode(EndpointDirection::Tx);
-            });
+        // TODO: With DMA, clear DMAReqEnab before clearing DMAReqMode in a separate TXCSRH write (§3.3.9).
+        regs.txcsrh().write(|w| {
+            w.set_iso(config.ep_type == EndpointType::Isochronous);
+            #[cfg(musb_shared_fifo)]
+            w.set_mode(EndpointDirection::Tx);
+        });
 
-            if regs.txcsrl().read().fifo_not_empty() {
-                regs.txcsrl().modify(|w| w.set_flush_fifo(true));
-                regs.txcsrl().modify(|w| w.set_flush_fifo(true));
-            }
+        if regs.txcsrl().read().fifo_not_empty() {
+            regs.txcsrl().modify(|w| w.set_flush_fifo(true));
+            regs.txcsrl().modify(|w| w.set_flush_fifo(true));
         }
     });
 }
@@ -204,72 +214,59 @@ pub fn ep_rx_enable<T: MusbInstance>(index: u8, config: &EndpointConfig) {
         config.ep_type
     );
 
+    if index == 0 {
+        return ep0_enable::<T>();
+    }
+
     with_indexed_ep::<T, _>(index as usize, |regs| {
-        if index == 0 {
-            regs.intrtxe().modify(|w|
-                // EP0 has only one interrupt enable register
-                w.set_ep_txe(0, true));
-            regs.csr0l().modify(|w| {
-                w.set_serviced_rx_pkt_rdy(true);
-                w.set_serviced_setup_end(true);
+        regs.intrrxe().modify(|w| w.set_ep_rxe(index as _, true));
+
+        // T::regs().rxcsrh().write(|w| {
+        //     w.set_auto_clear(true);
+        // });
+
+        #[cfg(not(musb_fixed_fifo))]
+        {
+            regs.rx_fifo_sz().write(|w| {
+                let size_code = (config.rx_fifo_size_bits - 3) as u8;
+                w.set_sz(size_code);
+                w.set_dpb(false);
             });
-            #[cfg(not(musbfsfc))]
-            regs.csr0h().modify(|w| {
-                w.set_flush_fifo(true);
-            });
-        } else {
-            regs.intrrxe().modify(|w| w.set_ep_rxe(index as _, true));
+            regs.rx_fifo_add()
+                .write(|w| w.set_add(config.rx_fifo_addr_8bytes));
+        }
 
-            // T::regs().rxcsrh().write(|w| {
-            //     w.set_auto_clear(true);
-            // });
-
-            #[cfg(not(musb_fixed_fifo))]
-            {
-                regs.rx_fifo_sz().write(|w| {
-                    let size_code = (config.rx_fifo_size_bits - 3) as u8;
-                    w.set_sz(size_code);
-                    w.set_dpb(false);
-                });
-                regs.rx_fifo_add()
-                    .write(|w| w.set_add(config.rx_fifo_addr_8bytes));
-            }
-
-            cfg_if::cfg_if! {
-                if #[cfg(musbfsfc)] {
-                    if config.rx_max_packet_size % 8 != 0 {
-                        warn!("MUSBFSFC RX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
-                            ((config.rx_max_packet_size + 7) / 8) * 8
-                        );
-                    }
-                    // MUSBFSFC encodes MAXP in units of 8 bytes.
-                    regs.rxmaxp()
-                        .write(|w| w.set_maxp(((config.rx_max_packet_size + 7) / 8) as _));
-                } else {
-                    regs.rxmaxp()
-                        .write(|w| w.set_maxp(config.rx_max_packet_size));
+        cfg_if::cfg_if! {
+            if #[cfg(musbfsfc)] {
+                if config.rx_max_packet_size % 8 != 0 {
+                    warn!("MUSBFSFC RX max packet size must be a multiple of 8 bytes, rounding up to {} bytes",
+                        ((config.rx_max_packet_size + 7) / 8) * 8
+                    );
                 }
+                // MUSBFSFC encodes MAXP in units of 8 bytes.
+                regs.rxmaxp()
+                    .write(|w| w.set_maxp(((config.rx_max_packet_size + 7) / 8) as _));
+            } else {
+                regs.rxmaxp()
+                    .write(|w| w.set_maxp(config.rx_max_packet_size));
             }
+        }
 
-            regs.rxcsrl().write(|w| {
-                w.set_clr_data_tog(true);
-            });
+        regs.rxcsrl().write(|w| {
+            w.set_clr_data_tog(true);
+        });
 
-            #[cfg(musb_shared_fifo)]
-            regs.txcsrh().write(|w| w.set_mode(EndpointDirection::Rx));
+        #[cfg(musb_shared_fifo)]
+        regs.txcsrh().write(|w| w.set_mode(EndpointDirection::Rx));
 
-            //TODO: DMA
+        // TODO: Configure RXCSRH DMA request bits explicitly when adding DMA support.
+        regs.rxcsrh().write(|w| {
+            w.set_iso(config.ep_type == EndpointType::Isochronous);
+        });
 
-            if config.ep_type == EndpointType::Isochronous {
-                regs.rxcsrh().write(|w| {
-                    w.set_iso(true);
-                });
-            }
-
-            if regs.rxcsrl().read().rx_pkt_rdy() {
-                regs.rxcsrl().modify(|w| w.set_flush_fifo(true));
-                regs.rxcsrl().modify(|w| w.set_flush_fifo(true));
-            }
+        if regs.rxcsrl().read().rx_pkt_rdy() {
+            regs.rxcsrl().modify(|w| w.set_flush_fifo(true));
+            regs.rxcsrl().modify(|w| w.set_flush_fifo(true));
         }
     });
 }

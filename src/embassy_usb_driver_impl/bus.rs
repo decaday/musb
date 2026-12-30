@@ -41,13 +41,13 @@ impl<'d, T: MusbInstance> driver::Bus for Bus<'d, T> {
 
                 with_indexed_ep::<T, _>(0, |regs| {
                     #[cfg(not(musbfsfc))]
-                    regs.csr0h().modify(|w| w.set_flush_fifo(true));
-                    regs.csr0l().modify(|w| w.set_serviced_rx_pkt_rdy(true));
+                    regs.csr0h().write(|w| w.set_flush_fifo(true));
+                    regs.csr0l().write(|w| w.set_serviced_rx_pkt_rdy(true));
                 });
                 for index in 1..ENDPOINTS.len() {
                     with_indexed_ep::<T, _>(index, |regs| {
-                        regs.txcsrl().modify(|w| w.set_flush_fifo(true));
-                        regs.txcsrl().modify(|w| w.set_flush_fifo(true));
+                        regs.txcsrl().write(|w| w.set_flush_fifo(true));
+                        regs.txcsrl().write(|w| w.set_flush_fifo(true));
                     });
                 }
 
