@@ -24,8 +24,6 @@ impl<'d, T: MusbInstance> driver::Bus for Bus<'d, T> {
         poll_fn(move |cx| {
             BUS_WAKER.register(cx.waker());
 
-            let regs = T::regs();
-
             // TODO: implement VBUS detection.
             if !self.inited {
                 self.init();
@@ -41,14 +39,16 @@ impl<'d, T: MusbInstance> driver::Bus for Bus<'d, T> {
             if IRQ_RESET.load(Ordering::Acquire) {
                 IRQ_RESET.store(false, Ordering::Relaxed);
 
-                regs.index().write(|w| w.set_index(0));
-                #[cfg(not(musbfsfc))]
-                regs.csr0h().modify(|w| w.set_flush_fifo(true));
-                regs.csr0l().modify(|w| w.set_serviced_rx_pkt_rdy(true));
+                with_indexed_ep::<T, _>(0, |regs| {
+                    #[cfg(not(musbfsfc))]
+                    regs.csr0h().write(|w| w.set_flush_fifo(true));
+                    regs.csr0l().write(|w| w.set_serviced_rx_pkt_rdy(true));
+                });
                 for index in 1..ENDPOINTS.len() {
-                    regs.index().write(|w| w.set_index(index as _));
-                    regs.txcsrl().modify(|w| w.set_flush_fifo(true));
-                    regs.txcsrl().modify(|w| w.set_flush_fifo(true));
+                    with_indexed_ep::<T, _>(index, |regs| {
+                        regs.txcsrl().write(|w| w.set_flush_fifo(true));
+                        regs.txcsrl().write(|w| w.set_flush_fifo(true));
+                    });
                 }
 
                 trace!("musb/poll: reset");

@@ -72,6 +72,7 @@ If you have any questions or uncertainties, feel free to create an Issue or star
 
 ## TODOs
 
+- Non-indexed endpoint register support (0x100+) for non-MUSBFSFC cores
 - Dual packet buffer
 - HS mode
 - Other Chips

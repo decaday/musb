@@ -41,36 +41,31 @@ impl<'d, T: MusbInstance> driver::EndpointOut for Endpoint<'d, T, Out> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, EndpointError> {
         trace!("musb/ep: read waiting, buf.len() = {}", buf.len());
         let index = self.info.addr.index();
-        let regs = T::regs();
 
-        poll_fn(|cx| {
+        let read_count = poll_fn(|cx| {
             EP_RX_WAKERS[index].register(cx.waker());
             if EP_RX_ENABLED.load(Ordering::Acquire) & ((1 << index) as u16) == 0 {
                 return Poll::Ready(Err(EndpointError::Disabled));
             }
-            regs.index().write(|w| w.set_index(index as _)); 
-            let ready = regs.rxcsrl().read().rx_pkt_rdy();
-            if ready {
-                Poll::Ready(Ok(()))
-            } else {
-                Poll::Pending
-            }
+            with_indexed_ep::<T, _>(index, |regs| {
+                if !regs.rxcsrl().read().rx_pkt_rdy() {
+                    return Poll::Pending;
+                }
+                let read_count = usize::from(regs.rxcount().read().count());
+                if read_count > buf.len() || read_count > usize::from(self.info.max_packet_size) {
+                    common_impl::discard_rx_packet::<T>(index, read_count);
+                    return Poll::Ready(Err(EndpointError::BufferOverflow));
+                }
+                buf.iter_mut()
+                    .take(read_count)
+                    .for_each(|b| *b = regs.fifo(index).read().data());
+                regs.rxcsrl().modify(|w| w.set_rx_pkt_rdy(false));
+                Poll::Ready(Ok(read_count))
+            })
         })
         .await?;
 
-        regs.index().write(|w| w.set_index(index as _));
-        let read_count = usize::from(regs.rxcount().read().count());
-        if read_count > buf.len() || read_count > usize::from(self.info.max_packet_size) {
-            common_impl::discard_rx_packet::<T>(index, read_count);
-            return Err(EndpointError::BufferOverflow);
-        }
-
-        buf.into_iter()
-            .take(read_count)
-            .for_each(|b| *b = regs.fifo(index).read().data());
-        regs.rxcsrl().modify(|w| w.set_rx_pkt_rdy(false));
         trace!("musb/ep: read ok, rx_len = {}", read_count);
-
         Ok(read_count)
     }
 }
@@ -82,7 +77,6 @@ impl<'d, T: MusbInstance> driver::EndpointIn for Endpoint<'d, T, In> {
         }
 
         let index = self.info.addr.index();
-        let regs = T::regs();
 
         trace!("musb/ep: write waiting len = {}", buf.len());
 
@@ -91,23 +85,18 @@ impl<'d, T: MusbInstance> driver::EndpointIn for Endpoint<'d, T, In> {
             if EP_TX_ENABLED.load(Ordering::Acquire) & ((1 << index) as u16) == 0 {
                 return Poll::Ready(Err(EndpointError::Disabled));
             }
-            regs.index().write(|w| w.set_index(index as _));
-
-            let unready = regs.txcsrl().read().tx_pkt_rdy();
-
-            if unready {
-                Poll::Pending
-            } else {
+            with_indexed_ep::<T, _>(index, |regs| {
+                if regs.txcsrl().read().tx_pkt_rdy() {
+                    return Poll::Pending;
+                }
+                buf.iter()
+                    .for_each(|b| regs.fifo(index).write(|w| w.set_data(*b)));
+                regs.txcsrl().modify(|w| w.set_tx_pkt_rdy(true));
                 Poll::Ready(Ok(()))
-            }
+            })
         })
         .await?;
 
-        regs.index().write(|w| w.set_index(index as _));
-        buf.into_iter()
-            .for_each(|b| regs.fifo(index).write(|w| w.set_data(*b)));
-
-        regs.txcsrl().modify(|w| w.set_tx_pkt_rdy(true));
         trace!("musb/ep: write ok");
         Ok(())
     }
